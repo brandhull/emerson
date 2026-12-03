@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<!-- An acorn: Emerson's thousand forests. The background is a deep blue gradient. -->
+<defs><linearGradient id="bg" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1024" y2="1024">
+<stop offset="0" stop-color="#1F4090"/><stop offset="0.35" stop-color="#1A3379"/><stop offset="0.75" stop-color="#132660"/><stop offset="1" stop-color="#101B4C"/></linearGradient></defs>
+<rect width="1024" height="1024" fill="url(#bg)"/>
+<g fill="none" stroke="#F6F5F1" stroke-width="40" stroke-linecap="round" stroke-linejoin="round">
+<path d="M 292 456 C 292 352 390 296 512 296 C 634 296 732 352 732 456 Z"/>
+<path d="M 332 456 C 332 610 420 702 512 762 C 604 702 692 610 692 456"/>
+<path d="M 512 296 C 512 252 530 228 566 214"/>
+</g>
+</svg>

@@ -1,0 +1,30 @@
+# The user's notes, and this project's working notes
+Notes/
+CLAUDE.md
+PLAN.md
+.claude/
+
+# Build products: only code is kept
+*.app/
+*.dmg
+*.pkg
+*.zip
+*.ipa
+*.xcarchive
+build/
+DerivedData/
+.build/
+.swiftpm/
+
+# Generated: iOS/project.yml is the source of truth (run xcodegen)
+iOS/Emerson.xcodeproj/
+iOS/Info.plist
+
+# Xcode and macOS
+*.xcuserstate
+xcuserdata/
+.DS_Store
+README_preview.html
+
+# Icon option board that shows other apps
+Design/icon-concepts.png

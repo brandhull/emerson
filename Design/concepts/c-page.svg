@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<!-- A page with a turned corner. The background is a deep blue gradient. -->
+<defs><linearGradient id="bg" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1024" y2="1024">
+<stop offset="0" stop-color="#1F4090"/><stop offset="0.35" stop-color="#1A3379"/><stop offset="0.75" stop-color="#132660"/><stop offset="1" stop-color="#101B4C"/></linearGradient></defs>
+<rect width="1024" height="1024" fill="url(#bg)"/>
+<g fill="none" stroke="#F6F5F1" stroke-width="40" stroke-linecap="round" stroke-linejoin="round">
+<path d="M 566 232 H 364 A 44 44 0 0 0 320 276 V 748 A 44 44 0 0 0 364 792 H 660 A 44 44 0 0 0 704 748 V 370 Z"/>
+<path d="M 566 232 V 340 A 30 30 0 0 0 596 370 H 704"/>
+<path d="M 412 496 H 612 M 412 590 H 612 M 412 684 H 524"/>
+</g>
+</svg>

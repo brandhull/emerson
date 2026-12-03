@@ -1,0 +1,1132 @@
+import Combine
+import Foundation
+
+/// One markdown file. `path` is its identity within the mockup.
+struct Page: Identifiable, Hashable {
+    let path: String
+    var id: String { path }
+    var title: String
+    var starred: Bool
+    var parent: String?          // the page this is a sub-page of
+    var folders: [String]        // real folders above its document
+    var body: String
+    var modified: Date
+    var created: Date
+    var noteID: String?          // stays with the note wherever it moves
+    var unreadable = false       // its file is there but can't be read as text
+    var locked = false           // a private note, its words encrypted in the file
+    var font: NoteFont?          // its own font; none means the Settings default
+    var shownFont: NoteFont { font ?? NoteFont.preferred }
+    var sharedID: String?        // published as a web page at this id
+    var sharedProtected = false  // ... locked with a password
+    var open = false             // a locked note that has been unlocked, its words readable
+
+    var url: URL { URL(fileURLWithPath: path) }
+    /// The folder that holds this page's sub-pages shares its file name.
+    var baseName: String { url.deletingPathExtension().lastPathComponent }
+}
+
+struct Folder: Identifiable {
+    let path: String
+    var id: String { path }
+    var name: String
+    var folders: [Folder]
+    var pages: [String]
+}
+
+/// The open tasks on one page, as gathered by a folder's Tasks document.
+struct TaskGroup: Identifiable {
+    var page: Page
+    var tasks: [TaskLines.Entry]
+    var id: String { page.path }
+}
+
+struct SearchResult: Identifiable {
+    var page: Page
+    var snippet: String?
+    var id: String { page.path }
+}
+
+/// Reads the notes folder and makes the few changes the mockup allows:
+/// stars, checkboxes, moving pages and a new week from the template.
+@MainActor
+final class NoteStore: ObservableObject {
+    let root: String
+    private var watcher: FolderWatcher?
+    private var settingsKeeper: SettingsKeeper?
+    /// Earlier versions, kept in Emerson's Library folder for this notes folder.
+    private lazy var history = HistoryKeeper(root: Safekeeping.history + "/" + Backups.folderName(for: root))
+    private var historyKeys: [String: String] = [:]     // by note path
+    private var lastBodies: [String: String] = [:]      // as last handed over, by key
+    private var sweptHistory = false
+    /// Notes edited in two places, waiting for a choice.
+    @Published private(set) var conflicts: [Conflict] = []
+    private var twins: [Conflict] = []      // second files holding a note
+    private var setAside: [Conflict] = []   // versions iCloud holds back
+    private var cloudTimer: Timer?
+    private var weekTimer: Timer?
+    private var lookingAtCloud = false, lookAtCloudAgain = false
+    private var seen: [String] = []     // the folder as last read
+    /// The notes folder isn't there: moved, renamed or on a drive not attached.
+    @Published private(set) var missing = false
+    private var children: [String: [String]] = [:]   // sub-pages, in order
+    /// Notes holding nothing but sub-notes, each with the ones it lists.
+    private var listings: [String: Set<String>] = [:]
+    private(set) var index = SearchIndex()
+    private var dates: [String: String] = [:]
+    private(set) var dueTasks: [DueTask] = []       // open ones, outside templates
+    private(set) var dailyDays: Set<String> = []    // days that have a note
+    var dailyFolder: String { root + "/Daily" }
+    var templatesFolder: String { root + "/Templates" }
+    /// Turned off in Settings, the daily folder is just another folder.
+    @Published var dailyEnabled = UserDefaults.standard.object(forKey: "dailyNotes") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(dailyEnabled, forKey: "dailyNotes")
+            reload()
+        }
+    }
+    /// The sort orders picked by hand, by folder below the root.
+    private var orders = UserDefaults.standard.dictionary(forKey: "sortOrders") as? [String: String] ?? [:]
+    /// Sent when pages move, before the new listing is published.
+    let relocated = PassthroughSubject<Relocation, Never>()
+    /// Sent when something is deleted, with its path less any ".md".
+    let removed = PassthroughSubject<String, Never>()
+    @Published private(set) var deleted: [Deleted] = []
+    /// Where weekly notes are made, below the root (empty for the top level),
+    /// and the template they are made from. Both follow if renamed or moved.
+    @Published var weeklyFolder = UserDefaults.standard.string(forKey: "weeklyFolder") ?? "Weekly" {
+        didSet { UserDefaults.standard.set(weeklyFolder, forKey: "weeklyFolder") }
+    }
+    @Published var weeklyTemplate = UserDefaults.standard.string(forKey: "weeklyTemplate") ?? "Templates/Weekly Template" {
+        didSet { UserDefaults.standard.set(weeklyTemplate, forKey: "weeklyTemplate") }
+    }
+    @Published private(set) var tree = Folder(path: "", name: "", folders: [], pages: [])
+    @Published private(set) var pages: [String: Page] = [:]
+    @Published private(set) var recents: [String] = UserDefaults.standard.stringArray(forKey: "recents") ?? []
+
+    init(root: String) {
+        self.root = root
+        reload()
+        settingsKeeper = SettingsKeeper(root: root)
+        NotificationCenter.default.addObserver(forName: SettingsSync.changed, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.takeSyncedSettings() }
+        }
+        watcher = FolderWatcher(folder: root) { [weak self] in self?.lookAgain() }
+        // iCloud can set a version aside without changing any file here.
+        cloudTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.lookForSetAside() }
+        }
+        weekTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.makeWeekAutomatically() }
+        }
+    }
+
+    /// Reads the notes again if anything in the folder differs from last time:
+    /// another app, a sync, or Finder.
+    /// Settings another device changed: the ones held in this store.
+    private func takeSyncedSettings() {
+        let d = UserDefaults.standard
+        if let v = d.object(forKey: "dailyNotes") as? Bool, v != dailyEnabled { dailyEnabled = v }
+        if let v = d.string(forKey: "weeklyFolder"), v != weeklyFolder { weeklyFolder = v }
+        if let v = d.string(forKey: "weeklyTemplate"), v != weeklyTemplate { weeklyTemplate = v }
+    }
+
+    func lookAgain() {
+        settingsKeeper?.reconcile()
+        if Fingerprint.of(root) != seen || missing == FileManager.default.fileExists(atPath: root) { reload() }
+    }
+
+    private func checkFolder() throws {
+        guard FileManager.default.fileExists(atPath: root) else { throw SafetyError.folderMissing }
+    }
+
+    // MARK: Editing
+
+    /// Open editors, each asked to save before the notes are changed any other way.
+    private var editors: [UUID: () -> Void] = [:]
+
+    func addEditor(_ save: @escaping () -> Void) -> UUID {
+        let id = UUID()
+        editors[id] = save
+        return id
+    }
+
+    func removeEditor(_ id: UUID) { editors[id] = nil }
+
+    private func flushEditors() { editors.values.forEach { $0() } }
+
+    /// Has every open editor save, before the folder is copied.
+    func saveOpenEditors() { flushEditors() }
+
+    func save(_ body: String, to path: String, was: String) throws -> Library.Saved {
+        defer { reload() }
+        return try Library.save(body, to: path, was: was)
+    }
+
+    func newSubPage(_ title: String, under path: String) throws -> String {
+        defer { reload() }
+        return try Library.newSubPage(title, under: path)
+    }
+
+    // MARK: Reading
+
+    func reload() {
+        // Noted first, so a change made while reading is looked at again.
+        seen = Fingerprint.of(root)
+        let gone = !FileManager.default.fileExists(atPath: root)
+        if gone != missing { missing = gone }
+        var found: [String: Page] = [:]
+        var listing = scanFolder(root, name: "Notes", folders: [], into: &found)
+        // Daily notes are reached through Daily Notes, not the folder list.
+        if dailyEnabled { listing.folders.removeAll { $0.path == dailyFolder } }
+        tree = listing
+        // A private note's tasks stay out of the lists, even while it is open.
+        dueTasks = found.values.filter { $0.folders.first != "Templates" && !$0.locked }.flatMap { page in
+            TaskLines.entries(page.body.components(separatedBy: "\n")).compactMap { task in
+                guard !task.done, !task.inCompleted, let due = task.due else { return nil }
+                return DueTask(path: page.path, index: task.index, text: task.text, due: due)
+            }
+        }
+        dailyDays = Set(found.keys.compactMap { dailyDay(of: $0) })
+        children = Self.childLists(found)
+        sortListings(found)
+        dates = found.mapValues { sortKey($0, in: found) }
+        index.update(found.values.map { page in
+            SearchNote(path: page.path, title: page.title, context: context(of: page, in: found),
+                       body: page.locked ? "" : page.body,
+                       date: dates[page.path] ?? "", isTemplate: page.folders.first == "Templates")
+        })
+        pages = found
+        deleted = Library.deleted(root)
+        keepVersions(found)
+        twins = Conflicts.copies(found.values.filter { !$0.unreadable }.map { (path: $0.path, id: $0.noteID) })
+        publishConflicts()
+        lookForSetAside()
+    }
+
+    // MARK: Edited in two places
+
+    private func publishConflicts() {
+        let all = twins + setAside.filter { pages[$0.path] != nil }
+        if all != conflicts { conflicts = all }
+    }
+
+    /// Asks iCloud, away from the window, for versions it has set aside.
+    func lookForSetAside() {
+        // One look at a time; asked meanwhile, it looks once more after.
+        guard !lookingAtCloud else { return lookAtCloudAgain = true }
+        lookingAtCloud = true
+        let paths = Array(pages.keys), folder = root
+        Task.detached(priority: .utility) {
+            let cloud = FileManager.default.isUbiquitousItem(at: URL(fileURLWithPath: folder))
+            let found = cloud ? CloudVersions.conflicts(among: paths) : []
+            await MainActor.run {
+                self.setAside = found
+                self.publishConflicts()
+                self.lookingAtCloud = false
+                if self.lookAtCloudAgain {
+                    self.lookAtCloudAgain = false
+                    self.lookForSetAside()
+                }
+            }
+        }
+    }
+
+    /// One side of a conflict, to show and to choose between.
+    struct Side {
+        var name: String        // a device, or a file
+        var date: Date
+        var text: String        // the whole file
+    }
+
+    /// The note as it reads, and the other version of it.
+    func sides(of conflict: Conflict) -> (note: Side, other: Side)? {
+        func side(_ path: String, _ name: String) -> Side? {
+            guard let text = Change.read(path) else { return nil }
+            let date = (try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date) ?? .distantPast
+            return Side(name: name, date: date, text: text)
+        }
+        let file = { (path: String) in "“\(((path as NSString).lastPathComponent as NSString).deletingPathExtension)”" }
+        switch conflict.other {
+        case .copy(let twin):
+            guard let a = side(conflict.path, file(conflict.path)), let b = side(twin, file(twin)) else { return nil }
+            return (a, b)
+        case .version(let held):
+            guard let version = CloudVersions.version(of: conflict.path, at: held),
+                  let a = side(conflict.path, CloudVersions.device(of: conflict.path) ?? "This Mac"),
+                  var b = side(held, version.localizedNameOfSavingComputer ?? "Other device") else { return nil }
+            b.date = version.modificationDate ?? b.date
+            return (a, b)
+        }
+    }
+
+    /// Does what was chosen. Whatever isn't kept stays to be found again: in
+    /// Earlier Versions, and a second file also in Recently Deleted.
+    func resolve(_ conflict: Conflict, _ choice: Resolution) throws {
+        flushEditors()
+        defer { reload() }
+        guard let sides = sides(of: conflict) else { throw SafetyError.unreadable(pages[conflict.path]?.title ?? "This note") }
+        if let key = historyKeys[conflict.path] {
+            // Both sets of words go on record before either is let go.
+            history.record([(key, Self.split(sides.other.text).body), (key, Self.split(sides.note.text).body)])
+            lastBodies[key] = nil
+        }
+        let from: String = if case .copy = conflict.other { "other version" } else { sides.other.name }
+        try Conflicts.resolve(conflict, choice, other: sides.other.text, from: from, root: root)
+        if case .version(let held) = conflict.other, let version = CloudVersions.version(of: conflict.path, at: held) {
+            try CloudVersions.settle(version)
+            setAside.removeAll { $0 == conflict }
+        }
+    }
+
+    // MARK: Fonts
+
+    /// Gives a note one of the two fonts. A style, not an edit.
+    @discardableResult
+    func setFont(_ path: String, _ font: NoteFont?) throws -> Change {
+        try rewrite(path, touching: false) { lines in
+            guard lines.first == "---", let end = lines.dropFirst().firstIndex(of: "---") else { return }
+            var head = Array(lines[1..<end]).filter { NoteFont.from(header: $0) == nil }
+            if let font { head.append("font: \(font.rawValue)") }
+            lines.replaceSubrange(1..<end, with: head)
+        }
+    }
+
+    // MARK: Public links
+
+    /// Writes (or takes off) a note's record of being shared: it travels with
+    /// the note, so every device knows. A star-like change, not an edit.
+    func setShared(_ path: String, id: String?, protected: Bool) throws {
+        try rewrite(path, touching: false) { lines in
+            guard lines.first == "---", let end = lines.dropFirst().firstIndex(of: "---") else { return }
+            var head = Array(lines[1..<end]).filter { !$0.hasPrefix("shared: ") && $0 != "shared-protected: true" }
+            if let id {
+                head.append("shared: \(id)")
+                if protected { head.append("shared-protected: true") }
+            }
+            lines.replaceSubrange(1..<end, with: head)
+        }
+    }
+
+    // MARK: Private notes
+
+    /// Makes a note private: its words are encrypted in its file, and any
+    /// earlier versions kept of it are deleted (they would be readable).
+    func lock(_ path: String, passphrase: String) throws {
+        flushEditors()
+        defer { reload() }
+        guard let page = pages[path], !page.locked else { throw VaultError.notLocked }
+        guard let text = Vault.read(path) else { throw SafetyError.unreadable(page.title) }
+        let (sealed, _) = try Vault.lock(text, passphrase: passphrase)
+        try Library.write(sealed, to: path)
+        if let key = historyKeys[path] {
+            history.forget(key: key)
+            lastBodies[key] = nil
+        }
+    }
+
+    /// Opens a private note for reading and writing until it is locked again.
+    func unlock(_ path: String, passphrase: String) throws {
+        defer { reload() }
+        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else {
+            throw SafetyError.unreadable(pages[path]?.title ?? "This note")
+        }
+        try Vault.unlock(text, passphrase: passphrase)
+    }
+
+    /// Locks an open note again (every one, with no path).
+    func lockAgain(_ path: String? = nil) {
+        flushEditors()
+        if let path, let id = pages[path]?.noteID { Vault.lockAgain(id: id) } else { Vault.lockAgain() }
+        reload()
+    }
+
+    /// Takes the lock off an open note for good: its words go back in the
+    /// file in the clear.
+    func removeLock(_ path: String) throws {
+        flushEditors()
+        defer { reload() }
+        guard let page = pages[path], page.locked else { throw VaultError.notLocked }
+        guard page.open, let text = Vault.read(path), let plain = Vault.unlocked(text) else { throw VaultError.locked }
+        try Library.write(plain, to: path)
+        if let id = page.noteID { Vault.lockAgain(id: id) }
+    }
+
+    // MARK: Earlier versions
+
+    /// Hands over whatever notes say something new, whoever changed them.
+    private func keepVersions(_ found: [String: Page]) {
+        // Earlier versions are kept as plain words, so never of a private note.
+        let notes = found.values.filter { !$0.unreadable && !$0.locked }
+        historyKeys = History.keys(notes.map { (path: $0.path, id: $0.noteID) })
+        var changed: [(key: String, body: String)] = []
+        for note in notes {
+            guard let key = historyKeys[note.path], lastBodies[key] != note.body else { continue }
+            lastBodies[key] = note.body
+            changed.append((key, note.body))
+        }
+        history.record(changed)
+        // Old ones are cleared once a run. Never while the notes can't be seen.
+        if !sweptHistory, !notes.isEmpty {
+            sweptHistory = true
+            history.sweep(present: Set(historyKeys.values))
+        }
+    }
+
+    /// A note's earlier versions, newest first: those that differ from it now.
+    func versions(of path: String) -> [(date: Date, body: String)] {
+        guard let key = historyKeys[path], let now = pages[path]?.body else { return [] }
+        return history.versions(of: key).filter { $0.body != now }
+    }
+
+    /// Puts an earlier version's words back. The note keeps its title and star.
+    @discardableResult
+    func restoreVersion(_ body: String, to path: String) throws -> Change {
+        try rewrite(path) { lines in
+            let head = Array(lines[..<TaskLines.bodyStart(lines)])
+            lines = head + (head.isEmpty ? [] : [""]) + body.components(separatedBy: "\n") + [""]
+        }
+    }
+
+    private func list(_ dir: String) -> (files: [String], dirs: [String]) {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []
+        var files: [String] = [], dirs: [String] = []
+        for name in names where !name.hasPrefix(".") {
+            var isDir: ObjCBool = false
+            FileManager.default.fileExists(atPath: dir + "/" + name, isDirectory: &isDir)
+            if isDir.boolValue { dirs.append(name) } else if name.hasSuffix(".md") { files.append(name) }
+        }
+        return (files, dirs)
+    }
+
+    private func scanFolder(_ dir: String, name: String, folders: [String], into found: inout [String: Page]) -> Folder {
+        let (files, dirs) = list(dir)
+        var documents: [String] = []
+        var pageFolders = Set<String>()
+        for file in files {
+            let base = String(file.dropLast(3))
+            documents.append(scanPage(dir + "/" + file, parent: nil, folders: folders, into: &found))
+            if dirs.contains(base) { pageFolders.insert(base) }
+        }
+        let subfolders = dirs.filter { !pageFolders.contains($0) && dir + "/" + $0 != Library.bin(root) }
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            .map { scanFolder(dir + "/" + $0, name: $0, folders: folders + [$0], into: &found) }
+        documents = order(for: dir, titles: documents.map { found[$0]!.title })
+            .sorted(documents, title: { found[$0]!.title }, made: { found[$0]!.created },
+                    edited: { found[$0]!.modified })
+        return Folder(path: dir, name: name, folders: subfolders, pages: documents)
+    }
+
+    @discardableResult
+    private func scanPage(_ path: String, parent: String?, folders: [String], into found: inout [String: Page]) -> String {
+        let raw = try? String(contentsOfFile: path, encoding: .utf8)
+        // A locked note shows no words until it is opened with its passphrase.
+        let locked = raw.map(Vault.isLocked) ?? false
+        let opened = raw.flatMap(Vault.opening)
+        let read = locked ? (opened ?? raw.map { Self.split($0).front.isEmpty ? "" : "---\n" + Self.split($0).front.joined(separator: "\n") + "\n---\n" }) : raw
+        let (front, body) = Self.split(read ?? "")
+        var title = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
+        var starred = false
+        var noteID: String?
+        var created: Date?
+        var sharedID: String?
+        var sharedProtected = false
+        var font: NoteFont?
+        for line in front {
+            if let named = NoteFont.from(header: line) { font = named }
+            if line.hasPrefix("shared: ") { sharedID = String(line.dropFirst(8)) }
+            if line == "shared-protected: true" { sharedProtected = true }
+            if line.hasPrefix("id: ") { noteID = String(line.dropFirst(4)) }
+            if line.hasPrefix("created: ") { created = Self.stamp.date(from: String(line.dropFirst(9))) }
+            if line.hasPrefix("title: ") {
+                let raw = String(line.dropFirst(7))
+                title = (try? JSONDecoder().decode(String.self, from: Data(raw.utf8))) ?? raw
+            }
+            if line == "starred: true" { starred = true }
+        }
+        let about = (try? FileManager.default.attributesOfItem(atPath: path)) ?? [:]
+        let modified = about[.modificationDate] as? Date ?? .distantPast
+        // A note saying nothing of when it was made goes by its file.
+        created = created ?? about[.creationDate] as? Date ?? modified
+        found[path] = Page(path: path, title: title, starred: starred, parent: parent,
+                           folders: folders, body: body, modified: modified, created: created!, noteID: noteID,
+                           unreadable: read == nil, locked: locked, font: font, sharedID: sharedID,
+                           sharedProtected: sharedProtected, open: opened != nil)
+        let subfolder = String(path.dropLast(3))
+        for file in list(subfolder).files {
+            scanPage(subfolder + "/" + file, parent: path, folders: folders, into: &found)
+        }
+        return path
+    }
+
+    static func split(_ text: String) -> (front: [String], body: String) {
+        let lines = text.components(separatedBy: "\n")
+        guard lines.first == "---", let end = lines.dropFirst().firstIndex(of: "---") else {
+            return ([], text.trimmingCharacters(in: .newlines))
+        }
+        let body = lines[(end + 1)...].joined(separator: "\n").trimmingCharacters(in: .newlines)
+        return (Array(lines[1..<end]), body)
+    }
+
+    // MARK: Sorting
+
+    /// A note holding only sub-notes lists them in an order picked like a
+    /// folder's, here and in the side panel. Any other keeps its own.
+    private func sortListings(_ found: [String: Page]) {
+        listings = [:]
+        for page in found.values {
+            guard let rows = PageMover.onlySubNotes(page.body, of: page.path),
+                  rows.allSatisfy({ found[$0] != nil }) else { continue }
+            listings[page.path] = Set(rows)
+            let subs = children[page.path] ?? []
+            children[page.path] = order(for: String(page.path.dropLast(3)), titles: subs.map { found[$0]!.title })
+                .sorted(subs, title: { found[$0]!.title }, made: { found[$0]!.created },
+                        edited: { found[$0]!.modified })
+        }
+    }
+
+    /// The sub-notes to list on the note at `path`, in order, if it holds
+    /// nothing else.
+    func listedSubNotes(of path: String) -> [Page]? {
+        listings[path].map { rows in subPages(of: path).filter { rows.contains($0.path) } }
+    }
+
+    private func order(for folder: String, titles: [String]) -> NoteOrder {
+        orders[String(folder.dropFirst(root.count))].flatMap(NoteOrder.init(saved:)) ?? .starting(for: titles)
+    }
+
+    /// How a folder's notes are listed now, or a note's sub-notes, which share
+    /// a folder of its name.
+    func order(in folder: String) -> NoteOrder {
+        let listed = find(folder, in: tree)?.pages ?? children[folder + ".md"] ?? []
+        return order(for: folder, titles: listed.compactMap { pages[$0]?.title })
+    }
+
+    /// Picks a folder's order; picking the one it has turns it round.
+    func chooseOrder(_ key: NoteOrder.Key, in folder: String) {
+        changeOrder(in: folder) { $0.choose(key) }
+    }
+
+    /// Sorts a folder by the day its notes were made or last edited.
+    func chooseDating(_ column: NoteOrder.Dating, in folder: String) {
+        changeOrder(in: folder) { $0.choose(column) }
+    }
+
+    private func changeOrder(in folder: String, _ change: (inout NoteOrder) -> Void) {
+        var new = order(in: folder)
+        change(&new)
+        orders[String(folder.dropFirst(root.count))] = new.saved
+        UserDefaults.standard.set(orders, forKey: "sortOrders")
+        reload()
+    }
+
+    // MARK: Relationships
+
+    /// Parent pages from the document down to the immediate parent.
+    func ancestors(of page: Page) -> [Page] { ancestors(of: page, in: pages) }
+
+    private func ancestors(of page: Page, in pages: [String: Page]) -> [Page] {
+        var result: [Page] = []
+        var next = page.parent
+        while let path = next, let parent = pages[path] {
+            result.insert(parent, at: 0)
+            next = parent.parent
+        }
+        return result
+    }
+
+    /// What tells same-named pages apart: the parent page, or else the folder.
+    func context(of page: Page) -> String { context(of: page, in: pages) }
+
+    private func context(of page: Page, in pages: [String: Page]) -> String {
+        if let parent = ancestors(of: page, in: pages).last {
+            let above = ancestors(of: parent, in: pages).last
+            return above.map { "\($0.title) › \(parent.title)" } ?? parent.title
+        }
+        return page.folders.isEmpty ? "Notes" : page.folders.joined(separator: " › ")
+    }
+
+    /// The folder for a new note made from the page at `path`: the one that
+    /// page's document is in. Days and templates hold only their own.
+    func folder(forNoteBeside path: String) -> String {
+        guard let folders = pages[path]?.folders, folders.first != "Templates" else { return root }
+        let folder = ([root] + folders).joined(separator: "/")
+        return folder == dailyFolder ? root : folder
+    }
+
+    /// A page's sub-pages, in the order its text lists them.
+    func subPages(of path: String) -> [Page] {
+        (children[path] ?? []).compactMap { pages[$0] }
+    }
+
+    private static func childLists(_ pages: [String: Page]) -> [String: [String]] {
+        Dictionary(grouping: pages.values.filter { $0.parent != nil }) { $0.parent! }
+            .reduce(into: [:]) { result, entry in
+                let folder = PageMover.parent(entry.key)
+                let listed = (pages[entry.key]?.body ?? "").components(separatedBy: "\n")
+                    .compactMap(PageMover.cardTarget).map { PageMover.normalized(folder + "/" + $0) }
+                let place = { (page: Page) in listed.firstIndex(of: page.path) ?? listed.count }
+                result[entry.key] = entry.value.sorted { (place($0), $0.title) < (place($1), $1.title) }.map(\.path)
+            }
+    }
+
+    // MARK: Tasks
+
+    /// A folder's Tasks document is the one named after it: "Church Tasks".
+    func isTasksDocument(_ page: Page) -> Bool {
+        guard page.parent == nil, let folder = page.folders.last else { return false }
+        return page.title == folder + " Tasks"
+    }
+
+    /// The open tasks from every other page in a Tasks document's folder, in
+    /// side panel order. A deeper folder with its own Tasks document keeps its
+    /// own, and templates are left out.
+    func gatheredTasks(for document: Page) -> [TaskGroup] {
+        let home = PageMover.parent(document.path)
+        guard let folder = find(home, in: tree) else { return [] }
+        var groups: [TaskGroup] = []
+
+        func add(_ path: String) {
+            guard let page = pages[path] else { return }
+            if path != document.path {
+                let open = page.locked ? [] : TaskLines.entries(page.body.components(separatedBy: "\n"))
+                    .filter { !$0.done && !$0.inCompleted && !$0.text.isEmpty }
+                if !open.isEmpty { groups.append(TaskGroup(page: page, tasks: open)) }
+            }
+            for child in subPages(of: path) { add(child.path) }
+        }
+        func walk(_ folder: Folder) {
+            for sub in folder.folders where !sub.pages.contains(where: { pages[$0].map(isTasksDocument) == true }) {
+                walk(sub)
+            }
+            folder.pages.forEach(add)
+        }
+        walk(folder)
+        return groups.filter { $0.page.folders.first != "Templates" }
+    }
+
+    /// The folder at `path`, if it is one that is listed.
+    func folder(at path: String) -> Folder? { find(path, in: tree) }
+
+    /// The listed folders holding `path`, outermost first, short of the top.
+    func folders(above path: String) -> [Folder] {
+        var result: [Folder] = []
+        var next = PageMover.parent(path)
+        while next.hasPrefix(root + "/"), let parent = folder(at: next) {
+            result.insert(parent, at: 0)
+            next = PageMover.parent(next)
+        }
+        return result
+    }
+
+    private func find(_ path: String, in folder: Folder) -> Folder? {
+        if folder.path == path { return folder }
+        return folder.folders.lazy.compactMap { self.find(path, in: $0) }.first
+    }
+
+    var starred: [Page] {
+        pages.values.filter(\.starred).sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }
+
+    // MARK: Finding
+
+    func noteOpened(_ path: String) {
+        recents = Array(([path] + recents.filter { $0 != path }).prefix(20))
+        UserDefaults.standard.set(recents, forKey: "recents")
+    }
+
+    var recentPages: [Page] {
+        let seen = recents.compactMap { pages[$0] }
+        let others = pages.values.filter { $0.parent == nil && !recents.contains($0.path) && $0.folders.first != "Templates" }
+            .sorted { dates[$0.path, default: ""] > dates[$1.path, default: ""] }
+        return Array((seen + others).prefix(8))
+    }
+
+    /// A date in the title (its own or a parent's) wins over the file's date,
+    /// so repeated sub-pages list the newest week first.
+    private func sortKey(_ page: Page, in pages: [String: Page]) -> String {
+        for candidate in [page] + ancestors(of: page, in: pages).reversed() {
+            if let range = candidate.title.range(of: #"\d{4}-\d{2}-\d{2}"#, options: .regularExpression) {
+                return String(candidate.title[range])
+            }
+        }
+        return Self.stamp.string(from: page.modified)
+    }
+
+    private static let stamp = ISO8601DateFormatter()
+
+    /// Quick Open's matches: titles, then text.
+    func search(_ query: String) -> (titles: [SearchResult], text: [SearchResult]) {
+        let found = index.quickOpen(query)
+        return (found.titles.compactMap { pages[$0].map { SearchResult(page: $0, snippet: nil) } },
+                found.text.compactMap { hit in pages[hit.path].map { SearchResult(page: $0, snippet: hit.snippet) } })
+    }
+
+    /// Body text without markdown marks or link addresses, on one line.
+    static func plain(_ body: String) -> String {
+        SearchIndex.plainLines(body).joined(separator: " · ")
+    }
+
+    // MARK: Changing
+
+    @discardableResult
+    private func rewrite(_ path: String, touching: Bool = true,
+                         _ change: (inout [String]) throws -> Void) throws -> Change {
+        flushEditors()
+        defer { reload() }
+        return try Change.recording(path, touching: touching) {
+            guard let text = Change.read(path) else {
+                throw SafetyError.unreadable(pages[path]?.title ?? (path as NSString).lastPathComponent)
+            }
+            var lines = text.components(separatedBy: "\n")
+            try change(&lines)
+            let new = lines.joined(separator: "\n")
+            if new != text { try Library.write(new, to: path, touching: touching) }
+            return []
+        }
+    }
+
+    /// Puts back what a change did, answering with the change that redoes it.
+    func takeBack(_ change: Change) throws -> Change {
+        flushEditors()
+        defer { reload() }
+        return try change.takeBack()
+    }
+
+    @discardableResult
+    func toggleStar(_ path: String) throws -> Change {
+        // A star isn't an edit.
+        try rewrite(path, touching: false) { lines in
+            guard lines.first == "---", let end = lines.dropFirst().firstIndex(of: "---") else { return }
+            if let i = lines[..<end].firstIndex(of: "starred: true") { lines.remove(at: i) }
+            else { lines.insert("starred: true", at: end) }
+        }
+    }
+
+    /// Gives the `index`th task in the file a due date, or takes it away.
+    /// `text` is what the task said where it was clicked.
+    @discardableResult
+    func setDue(_ path: String, index: Int, text: String, to day: String?) throws -> Change {
+        try rewrite(path) { lines in
+            guard let now = TaskLines.find(lines, index: index, text: text) else { throw SafetyError.taskChanged }
+            TaskLines.setDue(&lines, index: now, to: day)
+        }
+    }
+
+    /// Changes what the `index`th task says.
+    @discardableResult
+    func setTaskText(_ path: String, index: Int, text: String, to words: String) throws -> Change {
+        try rewrite(path) { lines in
+            guard let now = TaskLines.find(lines, index: index, text: text) else { throw SafetyError.taskChanged }
+            TaskLines.setText(&lines, index: now, to: words)
+        }
+    }
+
+    // MARK: Files
+
+    @discardableResult
+    func attach(_ files: [URL], to path: String, linking: Bool, at spot: Attachments.Spot? = nil) throws -> Change {
+        flushEditors()
+        defer { reload() }
+        // All or none: a folder among them stops it before any is added.
+        for file in files { try Attachments.check(file) }
+        return try Change.recording(path) {
+            var spot = spot
+            for file in files { spot = try Attachments.add(file, to: path, linking: linking, at: spot) }
+            return []
+        }
+    }
+
+    @discardableResult
+    func removeFile(_ file: Media.File, from path: String) throws -> Change {
+        flushEditors()
+        defer { reload() }
+        return try Change.recording(path) { try Attachments.remove(file, from: path) }
+    }
+
+    @discardableResult
+    func removePicture(_ picture: Media.Picture, from path: String) throws -> Change {
+        flushEditors()
+        defer { reload() }
+        return try Change.recording(path) { try Attachments.remove(picture, from: path) }
+    }
+
+    /// The page a link into Emerson points at.
+    func page(withID id: String) -> Page? { pages.values.first { $0.noteID == id } }
+
+    // MARK: Daily notes
+
+    /// The day a daily note is for.
+    func dailyDay(of path: String) -> String? {
+        guard dailyEnabled, PageMover.parent(path) == dailyFolder else { return nil }
+        let name = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
+        return Day.date(name) == nil ? nil : name
+    }
+
+    private func dailyPath(_ day: String) -> String { "\(dailyFolder)/\(day).md" }
+
+    func dailyNote(_ day: String) -> Page? { pages[dailyPath(day)] }
+
+    /// The day's note, made empty if there isn't one yet.
+    @discardableResult
+    func makeDailyNote(_ day: String) throws -> String {
+        try checkFolder()
+        let path = dailyPath(day)
+        if FileManager.default.fileExists(atPath: path) { return path }
+        try FileManager.default.createDirectory(atPath: dailyFolder, withIntermediateDirectories: true)
+        try Library.write(Library.blank(titled: day), to: path)
+        reload()
+        return path
+    }
+
+    /// Makes the day's note, as asked for rather than on the way to something.
+    func createDailyNote(_ day: String) throws -> Change {
+        try Change.recording(dailyPath(day)) {
+            try makeDailyNote(day)
+            return []
+        }
+    }
+
+    /// Writes a task due on `day` into that day's note.
+    @discardableResult
+    func addTask(_ text: String, on day: String) throws -> Change {
+        guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { return Change() }
+        // Recorded from before the note was there, if this makes it.
+        let path = dailyPath(day), before = Change.read(path)
+        try makeDailyNote(day)
+        var change = try rewrite(path) { TaskLines.add(&$0, text: text, due: day) }
+        if !change.words.isEmpty { change.words[0].before = before }
+        return change
+    }
+
+    /// Checks or unchecks the `index`th task in the file.
+    @discardableResult
+    func toggleTask(_ path: String, index: Int, text: String) throws -> Change {
+        try rewrite(path) { lines in
+            guard let now = TaskLines.find(lines, index: index, text: text) else { throw SafetyError.taskChanged }
+            TaskLines.toggle(&lines, index: now, stays: isTemplate(path))
+        }
+    }
+
+    // MARK: Templates
+
+    func isTemplate(_ path: String) -> Bool { path.hasPrefix(templatesFolder + "/") }
+
+    /// The notes others can be made from: those in Templates, short of their
+    /// sub-notes.
+    var templates: [Page] {
+        pages.values.filter { $0.parent == nil && isTemplate($0.path) }
+            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }
+
+    /// The folders a note can be put in, the top one first, each named with
+    /// those above it. Templates are kept apart.
+    var noteFolders: [(path: String, name: String)] {
+        func walk(_ folder: Folder, _ above: String) -> [(path: String, name: String)] {
+            folder.folders.filter { $0.path != templatesFolder }.flatMap { sub in
+                [(path: sub.path, name: above + sub.name)] + walk(sub, above + sub.name + " › ")
+            }
+        }
+        return [(path: root, name: "Top level")] + walk(tree, "")
+    }
+
+    // MARK: Adding
+
+    /// Makes a note in `folder`, empty or from a template, and returns its path.
+    func addNote(_ title: String, in folder: String, from template: String? = nil) throws -> String {
+        try checkFolder()
+        if let template {
+            flushEditors()
+            let path = try Library.copy(template: template, titled: title, in: folder)
+            reveal(folder)
+            reload()
+            return path
+        }
+        let typed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = typed.isEmpty ? "Untitled" : typed
+        let name = Library.fileName(title)
+        let fm = FileManager.default
+        var unique = name, number = 1
+        while fm.fileExists(atPath: "\(folder)/\(unique).md") || fm.fileExists(atPath: "\(folder)/\(unique)") {
+            number += 1
+            unique = "\(name) \(number)"
+        }
+        let path = "\(folder)/\(unique).md"
+        try Library.write(Library.blank(titled: title), to: path)
+        reveal(folder)
+        reload()
+        return path
+    }
+
+    /// Opens a folder, and those above it, in the side panel.
+    private func reveal(_ folder: String) {
+        let d = UserDefaults.standard
+        var open = Set((d.string(forKey: "expanded") ?? "").components(separatedBy: "\n"))
+        var next = folder
+        while next.hasPrefix(root + "/") {
+            open.insert(next)
+            next = PageMover.parent(next)
+        }
+        d.set(open.sorted().joined(separator: "\n"), forKey: "expanded")
+    }
+
+    // MARK: Finished tasks
+
+    static let archiveTitle = "Archived Tasks"
+
+    /// The pages in a Tasks note's folder (and its deeper folders without a Tasks
+    /// note of their own) that have finished tasks waiting, the Tasks note too.
+    func pagesWithCompleted(in document: Page) -> [Page] {
+        let home = PageMover.parent(document.path)
+        guard let folder = find(home, in: tree) else { return [] }
+        var found: [Page] = []
+        func add(_ path: String) {
+            guard let page = pages[path] else { return }
+            if !page.locked || page.open,
+               TaskLines.completedCount(page.body.components(separatedBy: "\n")) > 0 { found.append(page) }
+            for child in subPages(of: path) { add(child.path) }
+        }
+        func walk(_ folder: Folder) {
+            for sub in folder.folders where !sub.pages.contains(where: { pages[$0].map(isTasksDocument) == true }) {
+                walk(sub)
+            }
+            folder.pages.forEach(add)
+        }
+        walk(folder)
+        return found.filter { $0.folders.first != "Templates" }
+    }
+
+    /// Takes the finished tasks off these pages. Deleted, they are gone (Undo
+    /// brings them back); archived, they are kept under today's date in an
+    /// "Archived Tasks" note in `folder`, each marked with the note it came from.
+    func clearCompleted(on paths: [String], archive: Bool, into folder: String) throws -> (change: Change, count: Int) {
+        flushEditors()
+        defer { reload() }
+        var change = Change()
+        var kept: [String] = []
+        var count = 0
+        for path in paths {
+            guard let page = pages[path], !page.locked || page.open, let before = Change.read(path) else { continue }
+            var lines = before.components(separatedBy: "\n")
+            let number = TaskLines.completedCount(lines)
+            let removed = TaskLines.removeCompleted(&lines)
+            guard !removed.isEmpty else { continue }
+            let after = lines.joined(separator: "\n")
+            try Library.write(after, to: path)
+            change.words.append(Change.Words(path: path, before: before, after: after))
+            count += number
+            if archive { kept += Self.archived(removed, from: page.title) }
+        }
+        if archive, !kept.isEmpty {
+            let place = folder == dailyFolder || folder == templatesFolder || folder.hasPrefix(Library.bin(root)) ? root : folder
+            let path = "\(place)/\(Self.archiveTitle).md"
+            let before = Change.read(path)
+            var lines = (before ?? Library.blank(titled: Self.archiveTitle)).components(separatedBy: "\n")
+            let heading = "#### Archived \(Day.today)"
+            if !lines.contains(heading) { TaskLines.appendParagraph([heading], to: &lines) }
+            if let at = lines.firstIndex(of: heading) {
+                var end = at + 1
+                while end < lines.count, !lines[end].hasPrefix("#### ") { end += 1 }
+                while end > at + 1, lines[end - 1].trimmingCharacters(in: .whitespaces).isEmpty { end -= 1 }
+                if end == at + 1 { lines.insert("", at: end); end += 1 }
+                lines.insert(contentsOf: kept, at: end)
+            }
+            let after = lines.joined(separator: "\n")
+            try Library.write(after, to: path)
+            change.words.append(Change.Words(path: path, before: before, after: after))
+        }
+        return (change, count)
+    }
+
+    /// Whether a page is the note archived tasks are kept in.
+    func isArchive(_ page: Page) -> Bool { page.title == Self.archiveTitle && page.parent == nil }
+
+    /// How many archived tasks a page holds, optionally only those the day suits.
+    func archivedCount(_ page: Page, where suits: (String) -> Bool = { _ in true }) -> Int {
+        let lines = page.body.components(separatedBy: "\n")
+        return TaskLines.archiveSections(lines).filter { suits($0.day) }
+            .reduce(0) { $0 + TaskLines.archivedCount(lines, in: $1.range) }
+    }
+
+    /// Deletes archived tasks from the Archived Tasks note: those of the days
+    /// `suits` says yes to. Undo brings them back.
+    func deleteArchived(_ path: String, where suits: (String) -> Bool) throws -> (change: Change, count: Int) {
+        flushEditors()
+        defer { reload() }
+        guard let before = Change.read(path) else { throw SafetyError.unreadable(pages[path]?.title ?? "That note") }
+        var lines = before.components(separatedBy: "\n")
+        let count = TaskLines.removeArchived(&lines, where: suits)
+        guard count > 0 else { return (Change(), 0) }
+        let after = lines.joined(separator: "\n")
+        try Library.write(after, to: path)
+        return (Change(words: [Change.Words(path: path, before: before, after: after)]), count)
+    }
+
+    /// Finished tasks as they are kept: no note of where they were finished
+    /// under, and the page they came from named after the first line.
+    private static func archived(_ lines: [String], from title: String) -> [String] {
+        lines.map { line in
+            var text = line.replacingOccurrences(of: #"\s*<!--.*?-->"#, with: "", options: .regularExpression)
+            // Each finished task, not its sub-tasks, says where it came from.
+            if TaskLines.checkbox(text) != nil, !text.hasPrefix(" "), !text.hasPrefix("\t") { text += " (from \(title))" }
+            return text
+        }
+    }
+
+    // MARK: Moving
+
+    func move(_ path: String, to destination: Destination) throws -> MoveRecord {
+        flushEditors()
+        let record = try PageMover.move(path, title: pages[path]?.title ?? "", to: destination, root: root)
+        follow(record.relocation)
+        return record
+    }
+
+    /// Moves a daily note to another day.
+    func redate(_ path: String, to day: String) throws -> MoveRecord {
+        flushEditors()
+        let record = try PageMover.redate(path, to: day, root: root)
+        follow(record.relocation)
+        return record
+    }
+
+    func undoMove(_ record: MoveRecord) throws {
+        flushEditors()
+        try PageMover.undo(record)
+        follow(record.relocation.reversed)
+    }
+
+    // MARK: Renaming, folders and deleting
+
+    func rename(_ path: String, to title: String) throws -> MoveRecord {
+        flushEditors()
+        let record = try Library.rename(path, to: title, root: root)
+        follow(record.relocation)
+        return record
+    }
+
+    func renameFolder(_ folder: String, to name: String) throws -> [MoveRecord] {
+        flushEditors()
+        let records = try Library.renameFolder(folder, to: name, root: root)
+        records.forEach { follow($0.relocation) }
+        return records
+    }
+
+    /// Moves a folder into another; the first is the one that moved.
+    func moveFolder(_ folder: String, into target: String) throws -> MoveRecord {
+        flushEditors()
+        let record = try Library.moveFolder(folder, into: target, root: root)
+        follow(record.relocation)
+        reveal(target)
+        return record
+    }
+
+    func newFolder(_ name: String, in parent: String) throws {
+        let folder = try Library.newFolder(name, in: parent, root: root)
+        reveal(folder)
+        reload()
+    }
+
+    func delete(_ path: String) throws -> DeleteRecord {
+        flushEditors()
+        let record = try Library.delete(path, root: root)
+        forget(String(path.dropLast(3)))
+        return record
+    }
+
+    func deleteFolder(_ folder: String) throws -> DeleteRecord {
+        flushEditors()
+        let record = try Library.deleteFolder(folder, root: root)
+        forget(folder)
+        return record
+    }
+
+    /// Drops remembered paths to something deleted.
+    private func forget(_ base: String) {
+        recents.removeAll { $0 == base + ".md" || $0.hasPrefix(base + "/") }
+        UserDefaults.standard.set(recents, forKey: "recents")
+        removed.send(base)
+        reload()
+    }
+
+    /// Both return the path of what came back.
+    func restore(_ entry: Deleted) throws -> String {
+        flushEditors()
+        defer { reload() }
+        let path = try Library.restore(entry, root: root)
+        reveal(PageMover.parent(path))
+        return path
+    }
+
+    func undoDelete(_ record: DeleteRecord) throws -> String {
+        flushEditors()
+        defer { reload() }
+        return try Library.undo(record, root: root)
+    }
+
+    func discard(_ entry: Deleted) throws {
+        defer { reload() }
+        try Library.discard(entry, root: root)
+    }
+
+    /// How many notes a folder holds, sub-pages included.
+    func noteCount(in folder: String) -> Int {
+        pages.keys.filter { $0.hasPrefix(folder + "/") }.count
+    }
+
+    /// Carries remembered paths over to a page's new place.
+    private func follow(_ move: Relocation) {
+        recents = recents.map(move.map)
+        let d = UserDefaults.standard
+        d.set(recents, forKey: "recents")
+        // Which pages are open in the side panel.
+        if let open = d.string(forKey: "expanded") {
+            let moved = open.components(separatedBy: "\n").map { path in
+                path == move.from ? move.to : path.hasPrefix(move.from + "/") ? move.to + path.dropFirst(move.from.count) : path
+            }
+            d.set(moved.joined(separator: "\n"), forKey: "expanded")
+        }
+        // Folders keep their sort order and the weekly folder is still found.
+        let from = String(move.from.dropFirst(root.count)), to = String(move.to.dropFirst(root.count))
+        let carried = { (path: String) in
+            path == from ? to : path.hasPrefix(from + "/") ? to + path.dropFirst(from.count) : path
+        }
+        orders = Dictionary(orders.map { (carried($0.key), $0.value) }, uniquingKeysWith: { a, _ in a })
+        d.set(orders, forKey: "sortOrders")
+        weeklyFolder = String(carried("/" + weeklyFolder).dropFirst())
+        weeklyTemplate = String(carried("/" + weeklyTemplate).dropFirst())
+        try? Library.follow(move, root: root)
+        relocated.send(move)
+        reload()
+    }
+
+    /// Makes this week's document at the time set in Settings, once, while
+    /// Emerson is running. A note deleted afterwards is not made again.
+    func makeWeekAutomatically(now: Date = Date()) {
+        let d = UserDefaults.standard
+        guard d.object(forKey: Weekly.autoKey) as? Bool ?? true else { return }
+        let start = d.object(forKey: Writing.weekStart) as? Int ?? 1
+        let minutes = d.object(forKey: Weekly.minutesKey) as? Int ?? Weekly.usualMinutes
+        guard let day = Weekly.dueDay(now: now, weekStart: start, minutes: minutes),
+              d.string(forKey: "lastAutoWeek") != day else { return }
+        d.set(day, forKey: "lastAutoWeek")
+        _ = weekFromTemplate(today: now)
+    }
+
+    /// This week's document, dated the day weeks start on (Sunday unless
+    /// Settings says Monday). Made from the template if needed.
+    func weekFromTemplate(today: Date = Date()) -> String? {
+        guard !missing else { return nil }
+        flushEditors()
+        let weekday = UserDefaults.standard.object(forKey: Writing.weekStart) as? Int ?? 1
+        let title = "Week of " + Day.weekStart(Day.string(today), on: weekday)
+
+        let folder = weeklyFolder.isEmpty ? root : root + "/" + weeklyFolder
+        let target = folder + "/" + title + ".md"
+        if FileManager.default.fileExists(atPath: target) { return target }
+        guard let path = try? Library.copy(template: root + "/" + weeklyTemplate + ".md", titled: title, in: folder)
+        else { return nil }
+        reload()
+        return path
+    }
+}

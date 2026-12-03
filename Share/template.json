@@ -1,0 +1,265 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Emerson: public links for shared notes. A private bucket behind CloudFront, and a small function the app uses to publish and stop sharing.",
+  "Parameters": {
+    "PublishToken": {
+      "Type": "String",
+      "NoEcho": true,
+      "MinLength": 32,
+      "Description": "The secret the app sends to publish. deploy.sh makes one."
+    }
+  },
+  "Resources": {
+    "Pages": {
+      "Type": "AWS::S3::Bucket",
+      "Properties": {
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true
+        },
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {
+              "ServerSideEncryptionByDefault": {
+                "SSEAlgorithm": "AES256"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "Access": {
+      "Type": "AWS::CloudFront::OriginAccessControl",
+      "Properties": {
+        "OriginAccessControlConfig": {
+          "Name": {
+            "Fn::Sub": "${AWS::StackName}-pages"
+          },
+          "OriginAccessControlOriginType": "s3",
+          "SigningBehavior": "always",
+          "SigningProtocol": "sigv4"
+        }
+      }
+    },
+    "Headers": {
+      "Type": "AWS::CloudFront::ResponseHeadersPolicy",
+      "Properties": {
+        "ResponseHeadersPolicyConfig": {
+          "Name": {
+            "Fn::Sub": "${AWS::StackName}-headers"
+          },
+          "CustomHeadersConfig": {
+            "Items": [
+              {
+                "Header": "X-Robots-Tag",
+                "Value": "noindex, nofollow",
+                "Override": true
+              }
+            ]
+          },
+          "SecurityHeadersConfig": {
+            "ReferrerPolicy": {
+              "ReferrerPolicy": "no-referrer",
+              "Override": true
+            },
+            "ContentTypeOptions": {
+              "Override": true
+            },
+            "StrictTransportSecurity": {
+              "AccessControlMaxAgeSec": 31536000,
+              "Override": true
+            }
+          }
+        }
+      }
+    },
+    "Cdn": {
+      "Type": "AWS::CloudFront::Distribution",
+      "Properties": {
+        "DistributionConfig": {
+          "Enabled": true,
+          "HttpVersion": "http2and3",
+          "PriceClass": "PriceClass_100",
+          "Origins": [
+            {
+              "Id": "pages",
+              "DomainName": {
+                "Fn::GetAtt": [
+                  "Pages",
+                  "RegionalDomainName"
+                ]
+              },
+              "S3OriginConfig": {
+                "OriginAccessIdentity": ""
+              },
+              "OriginAccessControlId": {
+                "Ref": "Access"
+              }
+            }
+          ],
+          "DefaultCacheBehavior": {
+            "TargetOriginId": "pages",
+            "ViewerProtocolPolicy": "redirect-to-https",
+            "AllowedMethods": [
+              "GET",
+              "HEAD"
+            ],
+            "Compress": true,
+            "CachePolicyId": "4135ea2d-6df8-44a3-9df3-4b5a84be39ad",
+            "ResponseHeadersPolicyId": {
+              "Ref": "Headers"
+            }
+          }
+        }
+      }
+    },
+    "PagesPolicy": {
+      "Type": "AWS::S3::BucketPolicy",
+      "Properties": {
+        "Bucket": {
+          "Ref": "Pages"
+        },
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "cloudfront.amazonaws.com"
+              },
+              "Action": "s3:GetObject",
+              "Resource": {
+                "Fn::Sub": "${Pages.Arn}/p/*"
+              },
+              "Condition": {
+                "StringEquals": {
+                  "AWS:SourceArn": {
+                    "Fn::Sub": "arn:aws:cloudfront::${AWS::AccountId}:distribution/${Cdn}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "PublisherRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "ManagedPolicyArns": [
+          "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+        ],
+        "Policies": [
+          {
+            "PolicyName": "pages",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:PutObject",
+                    "s3:DeleteObject"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "${Pages.Arn}/p/*"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "Publisher": {
+      "Type": "AWS::Lambda::Function",
+      "Properties": {
+        "Runtime": "nodejs20.x",
+        "Handler": "index.handler",
+        "Timeout": 20,
+        "MemorySize": 256,
+        "Role": {
+          "Fn::GetAtt": [
+            "PublisherRole",
+            "Arn"
+          ]
+        },
+        "Environment": {
+          "Variables": {
+            "BUCKET": {
+              "Ref": "Pages"
+            },
+            "TOKEN": {
+              "Ref": "PublishToken"
+            }
+          }
+        },
+        "Code": {
+          "ZipFile": "const {S3Client,PutObjectCommand,DeleteObjectCommand}=require(\"@aws-sdk/client-s3\");\nconst s3=new S3Client({});\nexports.handler=async e=>{\nconst h=e.headers||{};\nif((h.authorization||\"\")!==\"Bearer \"+process.env.TOKEN)return{statusCode:401,body:\"No\"};\nconst id=(e.rawPath||\"\").replace(/^\\/+/,\"\");\nif(!/^[A-Za-z0-9_-]{22,64}$/.test(id))return{statusCode:400,body:\"Bad id\"};\nconst m=e.requestContext.http.method;\nif(m===\"PUT\"){\nconst body=Buffer.from(e.body||\"\",e.isBase64Encoded?\"base64\":\"utf8\");\nif(!body.length||body.length>5.5e6)return{statusCode:413,body:\"Too big\"};\nawait s3.send(new PutObjectCommand({Bucket:process.env.BUCKET,Key:\"p/\"+id,Body:body,ContentType:\"text/html; charset=utf-8\",CacheControl:\"no-cache\"}));\nreturn{statusCode:200,body:\"ok\"};}\nif(m===\"DELETE\"){\nawait s3.send(new DeleteObjectCommand({Bucket:process.env.BUCKET,Key:\"p/\"+id}));\nreturn{statusCode:200,body:\"ok\"};}\nreturn{statusCode:405,body:\"No\"};};\n"
+        }
+      }
+    },
+    "PublisherUrl": {
+      "Type": "AWS::Lambda::Url",
+      "Properties": {
+        "TargetFunctionArn": {
+          "Ref": "Publisher"
+        },
+        "AuthType": "NONE"
+      }
+    },
+    "UrlPermission": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "FunctionName": {
+          "Ref": "Publisher"
+        },
+        "Action": "lambda:InvokeFunctionUrl",
+        "Principal": "*",
+        "FunctionUrlAuthType": "NONE"
+      }
+    },
+    "UrlInvoke": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "FunctionName": {
+          "Ref": "Publisher"
+        },
+        "Action": "lambda:InvokeFunction",
+        "Principal": "*",
+        "InvokedViaFunctionUrl": true
+      }
+    }
+  },
+  "Outputs": {
+    "PageBase": {
+      "Description": "Shared pages open at this address followed by /p/ and the page's id.",
+      "Value": {
+        "Fn::Sub": "https://${Cdn.DomainName}"
+      }
+    },
+    "PublishUrl": {
+      "Description": "Where the app publishes.",
+      "Value": {
+        "Fn::GetAtt": [
+          "PublisherUrl",
+          "FunctionUrl"
+        ]
+      }
+    }
+  }
+}

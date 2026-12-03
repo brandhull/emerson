@@ -1,0 +1,88 @@
+# The iPhone and iPad app. `sh iOS/app.sh` makes Emerson.xcodeproj from this
+# (needs xcodegen), builds it, and can put it on the devices.
+name: Emerson
+options:
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    DEVELOPMENT_TEAM: D53LTKT473
+    CODE_SIGN_STYLE: Automatic
+targets:
+  Emerson:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+      - path: Assets.xcassets
+      # The Mac app's rules for notes, tasks, dates, search and typing, shared as they are.
+      - path: ../Sources
+        includes:
+          - Tasks.swift
+          - Days.swift
+          - Sorting.swift
+          - Moving.swift
+          - Library.swift
+          - Media.swift
+          - Attachments.swift
+          - CraftMarkdown.swift
+          - Search.swift
+          - Markup.swift
+          - Typing.swift
+          - Slash.swift
+          - Mention.swift
+          - Format.swift
+          - Changes.swift
+          - Safety.swift
+          - History.swift
+          - Conflicts.swift
+          - CloudVersions.swift
+          - Weekly.swift
+          - Export.swift
+          - WebPage.swift
+          - WebShare.swift
+          - WebShareStore.swift
+          - PublicLinkSettings.swift
+          - Locked.swift
+          - Store.swift
+          - NoteFont.swift
+          - SettingsSync.swift
+    # The invented notes ride inside the app, for trying it without your own.
+    postCompileScripts:
+      - name: Invented notes
+        basedOnDependencyAnalysis: false
+        script: |
+          rm -rf "$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/SeedNotes"
+          python3 "$SRCROOT/seed.py" "$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/SeedNotes" > /dev/null
+    info:
+      path: Info.plist
+      properties:
+        CFBundleURLTypes:
+          - CFBundleURLName: com.brandonhull.emerson
+            CFBundleURLSchemes: [emerson]
+    settings:
+      base:
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        PRODUCT_BUNDLE_IDENTIFIER: com.brandonhull.emerson
+        PRODUCT_NAME: Emerson
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        MARKETING_VERSION: "0.2"
+        CURRENT_PROJECT_VERSION: 1
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Emerson
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UIApplicationSupportsMultipleScenes: NO
+schemes:
+  Emerson:
+    build:
+      targets:
+        Emerson: all
+    run:
+      config: Debug

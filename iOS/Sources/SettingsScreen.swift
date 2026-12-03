@@ -1,0 +1,83 @@
+import SwiftUI
+
+/// Settings in one column. Everything here does something in the mockup.
+struct SettingsSheet: View {
+    @EnvironmentObject var store: NoteStore
+    @EnvironmentObject var look: Look
+    @EnvironmentObject var nav: Nav
+    @EnvironmentObject var session: Session
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage(Nav.opensToKey) private var opensTo = Area.daily.rawValue
+    @AppStorage(NoteFont.defaultKey) private var defaultFont = NoteFont.system.rawValue
+    @AppStorage(Writing.weekStart) private var weekStart = 1
+    @AppStorage(Writing.smartQuotes) private var smartQuotes = true
+    @AppStorage(Writing.spelling) private var spelling = true
+    @AppStorage(Writing.correction) private var correction = true
+
+    var body: some View {
+        SheetFrame(title: "Settings", confirm: nil) {
+            Section("Text size") {
+                Picker("Text size", selection: $look.textStep) {
+                    ForEach(TextStep.allCases) { Text("\($0.points)").tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Text("Notes read like this: \(look.textStep.points) point text, the same numbers as the Mac's slider (which starts at 15). They move up or down with the text size set on this device.")
+                    .font(Typo.body).foregroundStyle(look.palette.text)
+            }
+            Section("Font") {
+                Picker("Font for notes", selection: $defaultFont) {
+                    ForEach(NoteFont.allCases) { Text($0.label).tag($0.rawValue) }
+                }
+                .pickerStyle(.segmented)
+            }
+            Section("Opens to") {
+                Picker("Opens to", selection: $opensTo) {
+                    ForEach([Area.daily, .tasks, .notes]) { Text($0.title).tag($0.rawValue) }
+                }
+                .pickerStyle(.segmented)
+            }
+            Section("Appearance") {
+                Picker("Mode", selection: $look.appearance) {
+                    ForEach(Appearance.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Picker("Theme", selection: $look.themeName) {
+                    ForEach(Theme.all) { Text($0.name).tag($0.name) }
+                }
+            }
+            Section("Writing") {
+                Toggle("Smart quotes", isOn: $smartQuotes)
+                Toggle("Check spelling while typing", isOn: $spelling)
+                Toggle("Correct spelling automatically", isOn: $correction)
+            }
+            Section("Weeks") {
+                Picker("Start on", selection: $weekStart) {
+                    Text("Sunday").tag(1)
+                    Text("Monday").tag(2)
+                }
+            }
+            PublicLinkSettings()
+            Section {
+                LabeledContent("Notes", value: session.folderName)
+                Button("Choose a Different Folder…") {
+                    dismiss()
+                    session.chooseAgain()
+                }
+                if session.invented {
+                    Button("Start the Invented Notes Over", role: .destructive) {
+                        Seed.reset()
+                        store.reload()
+                        nav.paths = [:]
+                        nav.choose(.notes)
+                        dismiss()
+                    }
+                }
+            } header: {
+                Text("Where your notes are")
+            } footer: {
+                Text(session.invented ? "These notes are made up and kept on this device only."
+                     : "Changes here and on your other devices reach each other through iCloud Drive.")
+            }
+        }
+    }
+}

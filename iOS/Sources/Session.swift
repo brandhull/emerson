@@ -1,0 +1,172 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Which notes the app is showing: the folder the person chose (usually Emerson
+/// in iCloud Drive, shared with the Mac) or the invented ones. Until one is
+/// chosen the app shows a welcome screen instead of notes.
+@MainActor
+final class Session: ObservableObject {
+    enum Stage: Equatable {
+        case choosing
+        case preparing(done: Int, total: Int)
+        case ready
+    }
+
+    @Published private(set) var stage = Stage.choosing
+    @Published private(set) var store: NoteStore?
+    @Published private(set) var nav: Nav?
+    @Published var problem: String?
+    /// The folder being used, for Settings to name.
+    @Published private(set) var folderName = ""
+    @Published private(set) var invented = false
+
+    private var scoped: URL?
+    static let bookmarkKey = "notesFolderBookmark"
+    static let inventedKey = "inventedNotes"
+
+    static let shared = Session()
+
+    private init() { start() }
+
+    // MARK: Starting
+
+    private func start() {
+        let d = UserDefaults.standard
+        // A folder named on the command line, for testing: `-notes /path`.
+        if let path = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)["notes"] as? String {
+            return open(path: path, name: (path as NSString).lastPathComponent)
+        }
+        if d.bool(forKey: Self.inventedKey) { return useInvented() }
+        guard let data = d.data(forKey: Self.bookmarkKey) else { return }
+        var stale = false
+        guard let url = try? URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &stale),
+              url.startAccessingSecurityScopedResource() else {
+            problem = "The notes folder can't be reached any more. Choose it again."
+            d.removeObject(forKey: Self.bookmarkKey)
+            return
+        }
+        scoped = url
+        if stale, let fresh = try? url.bookmarkData() { d.set(fresh, forKey: Self.bookmarkKey) }
+        prepare(url)
+    }
+
+    /// A folder chosen in the file chooser.
+    func choose(_ url: URL) {
+        guard url.startAccessingSecurityScopedResource() else {
+            problem = "Emerson isn't allowed into that folder."
+            return
+        }
+        guard let data = try? url.bookmarkData() else {
+            url.stopAccessingSecurityScopedResource()
+            problem = "That folder can't be remembered."
+            return
+        }
+        scoped?.stopAccessingSecurityScopedResource()
+        scoped = url
+        UserDefaults.standard.set(data, forKey: Self.bookmarkKey)
+        UserDefaults.standard.set(false, forKey: Self.inventedKey)
+        problem = nil
+        prepare(url)
+    }
+
+    func useInvented() {
+        UserDefaults.standard.set(true, forKey: Self.inventedKey)
+        invented = true
+        problem = nil
+        open(path: Seed.prepare(), name: "Invented notes")
+    }
+
+    /// Back to the welcome screen, to choose another folder.
+    func chooseAgain() {
+        store = nil
+        nav = nil
+        scoped?.stopAccessingSecurityScopedResource()
+        scoped = nil
+        UserDefaults.standard.removeObject(forKey: Self.bookmarkKey)
+        UserDefaults.standard.set(false, forKey: Self.inventedKey)
+        invented = false
+        stage = .choosing
+    }
+
+    // MARK: Getting the notes here
+
+    /// A folder in iCloud Drive may hold notes this device hasn't downloaded.
+    /// Asks for them all first, with a count, so opening isn't left waiting on
+    /// the network note by note.
+    private func prepare(_ url: URL) {
+        stage = .preparing(done: 0, total: 0)
+        Task {
+            await Downloader.fetchAll(in: url) { [weak self] done, total in
+                self?.stage = .preparing(done: done, total: total)
+            }
+            open(path: url.path, name: url.lastPathComponent)
+        }
+    }
+
+    /// iCloud puts a changed note on this device only when something asks for it.
+    /// So while the app is open, the files that haven't arrived are asked for
+    /// every few seconds, and the folder is looked at again as they land.
+    private var nudge: Task<Void, Never>?
+
+    private func keepFetching(_ url: URL) {
+        nudge?.cancel()
+        guard url.path.contains("Mobile Documents") || url.path.contains("CloudDocs") || scoped != nil else { return }
+        nudge = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(4))
+                let waiting = await Task.detached { Downloader.missing(in: url) }.value
+                for file in waiting { try? FileManager.default.startDownloadingUbiquitousItem(at: file) }
+                if !waiting.isEmpty { self?.store?.lookAgain() }
+            }
+        }
+    }
+
+    private func open(path: String, name: String) {
+        keepFetching(URL(fileURLWithPath: path))
+        let store = NoteStore(root: path)
+        self.store = store
+        nav = Nav(store: store)
+        folderName = name
+        stage = .ready
+        if let nav { LaunchScreen.show(store: store, nav: nav) }
+    }
+}
+
+/// Asks iCloud for the files in a folder that aren't on this device yet, and
+/// waits (a while, not forever) until they are.
+enum Downloader {
+    private struct Wanted { var url: URL }
+
+    static func missing(in folder: URL) -> [URL] {
+        var found: [URL] = []
+        let keys: [URLResourceKey] = [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey, .isDirectoryKey]
+        // Hidden files are kept in: an undownloaded file may show as ".name.icloud".
+        guard let walk = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: keys, options: []) else { return [] }
+        for case let url as URL in walk {
+            let name = url.lastPathComponent
+            if name.hasPrefix("."), name.hasSuffix(".icloud") {
+                let real = String(name.dropFirst().dropLast(7))
+                found.append(url.deletingLastPathComponent().appendingPathComponent(real))
+                continue
+            }
+            guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isUbiquitousItem == true,
+                  values.isDirectory != true else { continue }
+            if let status = values.ubiquitousItemDownloadingStatus, status != .current { found.append(url) }
+        }
+        return found
+    }
+
+    static func fetchAll(in folder: URL, progress: @escaping @MainActor (Int, Int) -> Void) async {
+        let start = await Task.detached { missing(in: folder) }.value
+        guard !start.isEmpty else { return }
+        for url in start { try? FileManager.default.startDownloadingUbiquitousItem(at: url) }
+        let total = start.count
+        let until = Date().addingTimeInterval(600)
+        while Date() < until {
+            let left = await Task.detached { missing(in: folder) }.value.count
+            await progress(max(total - left, 0), total)
+            if left == 0 { return }
+            try? await Task.sleep(for: .seconds(1))
+        }
+    }
+}

@@ -1,0 +1,252 @@
+import Foundation
+
+/// A note as one self-contained web page, for sharing by link: its words,
+/// pictures (inside the page), checkboxes and sub-notes, readable in light and
+/// dark, with nothing that points back into Emerson. A page can also be locked
+/// with a password, in the page itself, so the server only ever holds scrambled
+/// words.
+enum WebPage {
+    /// The most picture data a page takes in (before it is written into the page,
+    /// which adds a third), so a page stays under what the upload allows.
+    static let pictureBudget = 3_500_000
+
+    struct Picture {
+        var mime: String
+        var data: Data
+    }
+
+    // MARK: A note
+
+    /// The page for a note. `picture` reads a picture's bytes (shrunk to a
+    /// sensible size by the caller); `subPage` finds a sub-note by its path.
+    static func html(_ page: Export.Source, includeSubNotes: Bool, picture: (Media.Picture) -> Picture?,
+                     subPage: ((String) -> Export.Source?)? = nil, serif: Bool = false, theme: Theme = .auto) -> String {
+        let markdown = Export.markdown(page, pictures: true, subPage: includeSubNotes ? subPage : nil)
+        var spent = 0
+        let content = blocks(markdown, title: page.title, picture: { found in
+            guard spent < pictureBudget, let p = picture(found) else { return nil }
+            spent += p.data.count
+            return p
+        })
+        return document(title: page.title, content: content, serif: serif, theme: theme)
+    }
+
+    /// What a viewer sees first: their own device's choice, or light or dark as
+    /// the sharer set it. The viewer's button overrides it, and is remembered.
+    enum Theme: String, CaseIterable { case auto, light, dark }
+
+    static let serifStack = "ui-serif,\"New York\",Georgia,\"Times New Roman\",serif"
+
+    /// The light/dark button and the script behind it.
+    static func toggle(_ theme: Theme) -> String {
+        """
+        <script>(function(){var d=document.documentElement,k="emerson-theme",s=null;try{s=localStorage.getItem(k)}catch(e){}
+        var t=s||"\(theme.rawValue)";if(t!=="auto")d.dataset.theme=t;
+        window.addEventListener("DOMContentLoaded",function(){var b=document.getElementById("mode");
+        function dark(){return d.dataset.theme?d.dataset.theme==="dark":matchMedia("(prefers-color-scheme:dark)").matches}
+        function show(){b.textContent=dark()?"\\u2600":"\\u263E";b.title=dark()?"Light":"Dark"}
+        b.onclick=function(){var n=dark()?"light":"dark";d.dataset.theme=n;try{localStorage.setItem(k,n)}catch(e){}show()};show()})})();</script>
+        """
+    }
+
+    static func document(title: String, content: String, serif: Bool = false, theme: Theme = .auto) -> String {
+        """
+        <!doctype html>
+        <html lang="en"><head><meta charset="utf-8">
+        <meta name="viewport" content="width=device-width,initial-scale=1">
+        <meta name="robots" content="noindex,nofollow">
+        <title>\(escape(title))</title>
+        <style>\(style)\(serif ? ":root{--font:\(serifStack)}" : "")</style>\(toggle(theme))</head>
+        <body><button id="mode" aria-label="Light or dark"></button><main>
+        \(content)
+        </main></body></html>
+        """
+    }
+
+    static let style = """
+    :root{color-scheme:light dark;--font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",Arial,sans-serif;--bg:#fff;--fg:#1c1c1e;--quiet:#75757a;--line:#d8d8dc;--link:#2563c9;--tint:rgba(61,114,245,.1);--code:rgba(0,0,0,.06)}
+    :root[data-theme=light]{color-scheme:light}
+    @media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#101014;--fg:#e4e4e6;--quiet:#8a8a92;--line:#34343a;--link:#6fa3ff;--tint:rgba(91,155,255,.14);--code:rgba(255,255,255,.08)}}
+    :root[data-theme=dark]{color-scheme:dark;--bg:#101014;--fg:#e4e4e6;--quiet:#8a8a92;--line:#34343a;--link:#6fa3ff;--tint:rgba(91,155,255,.14);--code:rgba(255,255,255,.08)}
+    #mode{position:fixed;top:.7rem;right:.8rem;width:2.2rem;height:2.2rem;border-radius:50%;border:1px solid var(--line);background:var(--bg);color:var(--quiet);font:1.1rem/1 sans-serif;cursor:pointer;padding:0}
+    html{background:var(--bg)}
+    body{margin:0;font:18px/1.55 var(--font);color:var(--fg);-webkit-text-size-adjust:100%}
+    main{max-width:42rem;margin:0 auto;padding:2.5rem 1.4rem 5rem}
+    h1{font-size:1.9rem;line-height:1.2;margin:0 0 1.4rem;letter-spacing:-.01em}
+    h2{font-size:1.45rem;margin:2.2rem 0 .6rem}h3{font-size:1.2rem;margin:1.8rem 0 .5rem}h4{font-size:1.05rem;margin:1.5rem 0 .4rem}
+    p{margin:.8rem 0}a{color:var(--link)}
+    ul,ol{padding-left:1.5rem;margin:.6rem 0}li{margin:.25rem 0}
+    ul.tasks{list-style:none;padding-left:.2rem}ul.tasks ul.tasks{padding-left:1.6rem}
+    li.task{display:flex;gap:.6rem;align-items:baseline}li.task input{margin:0;transform:translateY(.1rem)}
+    li.done>span{color:var(--quiet);text-decoration:line-through}
+    blockquote{margin:1rem 0;padding:.1rem 0 .1rem 1rem;border-left:3px solid var(--link)}
+    .callout{margin:1rem 0;padding:.6rem 1rem;border-radius:12px;background:var(--tint)}.callout>:first-child{margin-top:.2rem}.callout>:last-child{margin-bottom:.2rem}
+    hr{border:0;border-top:1px solid var(--line);margin:2rem 0}
+    code{font:.88em ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--code);padding:.1em .3em;border-radius:4px}
+    pre{background:var(--code);padding:.8rem 1rem;border-radius:10px;overflow:auto}pre code{background:none;padding:0}
+    img{max-width:100%;height:auto;border-radius:8px;display:block;margin:1rem 0}
+    .video{position:relative;aspect-ratio:16/9;margin:1.2rem 0}.video iframe{position:absolute;inset:0;width:100%;height:100%;border:0;border-radius:10px}
+    .missing{color:var(--quiet);font-style:italic}
+    footer{margin-top:3rem;color:var(--quiet);font-size:.8rem}
+    """
+
+    // MARK: Blocks
+
+    static func blocks(_ markdown: String, title: String, picture: (Media.Picture) -> Picture?) -> String {
+        var out: [String] = []
+        var parsed = CraftMarkdown.parse(markdown)
+        // The page's own title is the first heading Export writes.
+        if case .heading(1, _)? = parsed.first { parsed.removeFirst() }
+        out.append("<h1>\(inline(title))</h1>")
+        let numbers = CraftMarkdown.numbering(for: parsed)
+        var list: [(tag: String, level: Int)] = []
+        func closeAll() {
+            while let last = list.popLast() { out.append("</li></\(tagName(last.tag))>") }
+        }
+        for (i, block) in parsed.enumerated() {
+            var item: (tag: String, level: Int, html: String, cls: String)?
+            switch block {
+            case .bullet(let l, let t), .toggle(let l, let t): item = ("ul", l, inline(t), "")
+            case .numbered(let l, let t): item = ("ol", l, inline(t), "")
+            case .task(let l, let done, let t):
+                item = ("ul class=\"tasks\"", l, "<input type=\"checkbox\" disabled\(done ? " checked" : "")><span>\(inline(t))</span>",
+                        done ? "task done" : "task")
+            default: break
+            }
+            _ = numbers[i]
+            guard let item else {
+                closeAll()
+                out.append(blockHTML(block, picture: picture))
+                continue
+            }
+            while let last = list.last, last.level > item.level {
+                out.append("</li></\(tagName(last.tag))>")
+                list.removeLast()
+            }
+            if list.last == nil || list.last!.level < item.level {
+                out.append("<\(item.tag)>")
+                list.append((item.tag, item.level))
+            } else if list.last!.tag != item.tag {
+                out.append("</li></\(tagName(list.last!.tag))><\(item.tag)>")
+                list[list.count - 1].tag = item.tag
+            } else {
+                out.append("</li>")
+            }
+            out.append("<li\(item.cls.isEmpty ? "" : " class=\"\(item.cls)\"")>\(item.html)")
+        }
+        closeAll()
+        return out.joined(separator: "\n")
+    }
+
+    private static func tagName(_ tag: String) -> String { String(tag.split(separator: " ").first ?? "ul") }
+
+    private static func blockHTML(_ block: CraftMarkdown.Block, picture: (Media.Picture) -> Picture?) -> String {
+        switch block {
+        case .heading(let level, let t):
+            let h = min(max(level, 2), 4)
+            return "<h\(h)>\(inline(t))</h\(h)>"
+        case .paragraph(let t): return paragraph(t, picture: picture)
+        case .quote(let t): return "<blockquote>\(t.components(separatedBy: "\n").map { "<p>\(inline($0))</p>" }.joined())</blockquote>"
+        case .callout(_, let t):
+            let inner = CraftMarkdown.inside(callout: t)
+            return "<div class=\"callout\">" + blocks(inner, picture: picture) + "</div>"
+        case .divider: return "<hr>"
+        case .code(let c): return "<pre><code>\(escape(c))</code></pre>"
+        default: return ""
+        }
+    }
+
+    /// Callout contents: the same blocks, without a title.
+    private static func blocks(_ inner: [CraftMarkdown.Block], picture: (Media.Picture) -> Picture?) -> String {
+        inner.map { blockHTML($0, picture: picture) }.joined(separator: "\n")
+    }
+
+    private static func paragraph(_ text: String, picture: (Media.Picture) -> Picture?) -> String {
+        let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if line.hasPrefix("!["), let close = line.range(of: "](file://"), line.hasSuffix(")") {
+            let name = String(line[line.index(line.startIndex, offsetBy: 2)..<close.lowerBound])
+                .replacingOccurrences(of: "\\]", with: "]")
+            let address = String(line[close.lowerBound...].dropFirst(2).dropLast())
+            if let url = URL(string: address), url.isFileURL,
+               let found = picture(Media.Picture(name: name, url: url, linked: true)) {
+                return "<img alt=\"\(escape(name))\" src=\"data:\(found.mime);base64,\(found.data.base64EncodedString())\">"
+            }
+            return "<p class=\"missing\">[Picture: \(escape(name))]</p>"
+        }
+        if !line.contains(" "), let url = URL(string: line), let video = Media.video(at: url) {
+            let start = video.start > 0 ? "?start=\(video.start)" : ""
+            return "<div class=\"video\"><iframe src=\"https://www.youtube-nocookie.com/embed/\(video.id)\(start)\" allowfullscreen loading=\"lazy\"></iframe></div>"
+        }
+        return "<p>" + text.components(separatedBy: "\n").map(inline).joined(separator: "<br>") + "</p>"
+    }
+
+    // MARK: Words
+
+    static func escape(_ s: String) -> String {
+        s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
+    }
+
+    /// Bold, italic, strike, code and web links; the rest is plain.
+    static func inline(_ raw: String) -> String {
+        // Code first, so what is inside it stays as written.
+        var pieces: [String] = []
+        var rest = Substring(raw)
+        while let open = rest.firstIndex(of: "`"), let close = rest[rest.index(after: open)...].firstIndex(of: "`") {
+            pieces.append(words(String(rest[..<open])))
+            pieces.append("<code>\(escape(String(rest[rest.index(after: open)..<close])))</code>")
+            rest = rest[rest.index(after: close)...]
+        }
+        pieces.append(words(String(rest)))
+        return pieces.joined()
+    }
+
+    private static func words(_ raw: String) -> String {
+        var s = escape(raw.replacingOccurrences(of: #"[ \t]*<!--.*?-->"#, with: "", options: .regularExpression))
+        func swap(_ pattern: String, _ template: String) {
+            s = s.replacingOccurrences(of: pattern, with: template, options: .regularExpression)
+        }
+        swap(#"\[((?:\\.|[^\]\\\n])*)\]\(((?:https?:|mailto:)[^)\s]*)\)"#, "<a href=\"$2\" rel=\"noopener nofollow\">$1</a>")
+        swap(#"(\*\*|__)(?=\S)(.+?)(?<=\S)\1"#, "<strong>$2</strong>")
+        swap(#"~~(?=\S)(.+?)(?<=\S)~~"#, "<s>$1</s>")
+        swap(#"(?<![\*\w\\])\*(?=[^\s\*])(.+?)(?<=[^\s\*\\])\*(?![\*\w])"#, "<em>$1</em>")
+        swap(#"(?<![\w\\])_(?=[^\s_])(.+?)(?<=[^\s_\\])_(?!\w)"#, "<em>$1</em>")
+        swap(#"\\([\[\]*_`~])"#, "$1")
+        return s
+    }
+
+    // MARK: Locking a page with a password
+
+    /// The same page, scrambled with a password: AES-GCM, the key made from the
+    /// password with PBKDF2 (SHA-256, 210,000 rounds) and a fresh salt, as the
+    /// browser's own crypto does it. Opening it asks for the password in the page.
+    static func locked(_ page: String, title: String, password: String, serif: Bool = false, theme: Theme = .auto) throws -> String {
+        let sealed = try Vault.seal(Data(page.utf8), password: password)
+        return """
+        <!doctype html>
+        <html lang="en"><head><meta charset="utf-8">
+        <meta name="viewport" content="width=device-width,initial-scale=1">
+        <meta name="robots" content="noindex,nofollow">
+        <title>\(escape(title))</title>
+        <style>\(style)\(serif ? ":root{--font:\(serifStack)}" : "")
+        form{max-width:22rem;margin:20vh auto 0;text-align:center}
+        input{font:inherit;width:100%;box-sizing:border-box;padding:.7rem .9rem;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--fg)}
+        button{font:inherit;margin-top:.8rem;width:100%;padding:.7rem;border-radius:10px;border:0;background:var(--link);color:#fff;font-weight:600}
+        #err{color:#d33;min-height:1.4rem;margin-top:.6rem}
+        </style>\(toggle(theme))</head>
+        <body><button id="mode" aria-label="Light or dark"></button><main id="m"><form id="f"><h1>\(escape(title))</h1><p style="color:var(--quiet)">This page is locked.</p>
+        <input id="p" type="password" placeholder="Password" autocomplete="current-password" autofocus required>
+        <button>Open</button><div id="err"></div></form></main>
+        <script>
+        const salt="\(sealed.salt.base64EncodedString())",data="\(sealed.box.base64EncodedString())";
+        const b=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+        document.getElementById("f").onsubmit=async e=>{e.preventDefault();const err=document.getElementById("err");err.textContent="";
+        try{const k=await crypto.subtle.importKey("raw",new TextEncoder().encode(document.getElementById("p").value.normalize("NFC")),"PBKDF2",false,["deriveKey"]);
+        const key=await crypto.subtle.deriveKey({name:"PBKDF2",salt:b(salt),iterations:\(Vault.rounds),hash:"SHA-256"},k,{name:"AES-GCM",length:256},false,["decrypt"]);
+        const all=b(data);const plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:all.slice(0,12)},key,all.slice(12));
+        document.open();document.write(new TextDecoder().decode(plain));document.close();}
+        catch(x){err.textContent="That isn't the password."}};
+        </script></body></html>
+        """
+    }
+}
