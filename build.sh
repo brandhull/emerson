@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 [ -d Notes ] || python3 fake_notes.py
 APP="Emerson.app"
 # One version for the Mac and iPhone/iPad apps; keep MARKETING_VERSION in iOS/project.yml the same.
-VERSION="0.3.0"
+VERSION="0.3.1"
 BUILD=$(git rev-list --count HEAD 2>/dev/null || echo 1)
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/"

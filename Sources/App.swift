@@ -901,19 +901,17 @@ struct RootView: View {
                     EditorPane(page: page, palette: palette)
                         .id("edit\(window.selected?.uuidString ?? "")\(page.path)")
                 } else if let page {
-                    SteadyScroll { scroll in
-                        PageContent(page: page, palette: palette, scroll: scroll)
-                            .fontDesign(page.shownFont.design)
-                            .background(ScrollCarry(path: page.path, window: window))
-                    }
-                    // Anywhere on the note, blank space included (rows and
-                    // tasks keep their own menus).
-                    .contentShape(Rectangle())
-                    .contextMenu {
+                    SteadyScroll(menu: { AnyView(Group {
+                        // Anywhere on the note, blank space included (rows and
+                        // tasks keep their own menus).
                         Button("Edit") { window.edit(page.path) }
                         Button("Move to…") { window.showMove(page.path) }
                         Button("Delete", role: .destructive) { window.delete(page.path) }
                         Button("Add Sub-note…") { window.showNewSubPage(page.path) }
+                    }) }) { scroll in
+                        PageContent(page: page, palette: palette, scroll: scroll)
+                            .fontDesign(page.shownFont.design)
+                            .background(ScrollCarry(path: page.path, window: window))
                     }
                     // Files dragged from Finder are kept with the note;
                     // holding Option links to the originals instead.

@@ -5,6 +5,12 @@ Sections: **Added**, **Changed**, **Fixed**, **Removed**.
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-02
+
+### Fixed
+- Mac: the scroll bar in a note's reading view was drawn just outside the window, so a
+  mouse user could not see or grab it. It is now inside the window.
+
 ## [0.3.0] - 2026-12-02
 
 ### Added

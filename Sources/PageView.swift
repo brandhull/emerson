@@ -627,7 +627,22 @@ enum TitlePlace {
 /// A scrolling page whose column stays where it is whether or not there is a
 /// scroll bar. A bar that takes room beside the page would otherwise move the
 /// middle, and the title with it, from a long note to a short one.
+struct PageMenuArea: ViewModifier {
+    let menu: (() -> AnyView)?
+
+    func body(content: Content) -> some View {
+        if let menu {
+            content.contentShape(Rectangle()).contextMenu { menu() }
+        } else {
+            content
+        }
+    }
+}
+
 struct SteadyScroll<Content: View>: View {
+    /// A right-click menu for the whole page. It goes on the page inside the
+    /// scroll view: on the scroll view itself it covered the scroll bar.
+    var menu: (() -> AnyView)? = nil
     @ViewBuilder let content: (ScrollViewProxy) -> Content
     @State private var open: CGFloat = 0     // the width left beside a scroll bar
 
@@ -644,8 +659,13 @@ struct SteadyScroll<Content: View>: View {
                         content(scroll)
                             .frame(width: pane.size.width)
                             .frame(width: open > 0 ? open : pane.size.width, alignment: .leading)
+                            .frame(minHeight: pane.size.height, alignment: .top)
+                            .modifier(PageMenuArea(menu: menu))
                     }
                 }
+                // With a scroll bar that takes room, a ScrollView holding a fixed-width
+                // page grows by the bar's width and the bar lands outside the window.
+                .frame(width: pane.size.width, height: pane.size.height)
             }
         }
     }
