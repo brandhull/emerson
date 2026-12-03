@@ -81,6 +81,8 @@ them on the go.
   It runs on the Mac only; it cannot be reached from Claude on a phone or the web.
 - **Links into the app.** An `emerson://` URL scheme and Shortcuts actions let other apps
   and automations open notes, add a task or capture a note (see "Links and automation").
+- **Share sheet** (iPhone and iPad). Share text, a web page or pictures from any app to
+  Emerson and they arrive as a note in the Inbox.
 - **Sharing.** The system share sheet (text, markdown, PDF) and Add to Calendar.
 - Four color themes with editable colors, light and dark, System or Serif text.
 
@@ -204,16 +206,16 @@ apps, Shortcuts and scripts can open things or add to your notes.
 
 | Link | What it does |
 |---|---|
-| `emerson://note/<id>` | Opens a note by its permanent ID (Mac, iPhone and iPad) |
+| `emerson://note/<id>` | Opens a note by its permanent ID |
 | `emerson://daily` or `emerson://daily/2026-12-02` | Opens Daily Notes, or one day (iPhone and iPad) |
 | `emerson://tasks`, `emerson://notes` | Opens the Tasks or Notes screen (iPhone and iPad) |
 | `emerson://search?q=word` | Opens search with a word filled in (iPhone and iPad) |
 | `emerson://task?text=Call+Sam&due=2026-12-05` | Asks to add a task, with an optional due date (iPhone and iPad) |
 | `emerson://new?title=…&text=…&url=…&folder=…` | Starts a new note (iPhone and iPad) |
 
-On iPhone and iPad there are also Shortcuts actions, Add Task and Add Note. On the
-Mac only `emerson://note/<id>` works so far. Of these, only the task link has been
-tried; see [ROADMAP.md](ROADMAP.md).
+On iPhone and iPad there are also Shortcuts actions, Add Task and Add Note. The Mac
+handles the same links (search opens without the word filled in). Of these, only the
+task and new-note links have been tried; see [ROADMAP.md](ROADMAP.md).
 
 ## Importing from Craft
 

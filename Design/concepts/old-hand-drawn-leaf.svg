@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<!-- A leaf: a page of a book, and Emerson's nature. The background is a deep blue gradient. -->
+<defs><linearGradient id="bg" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1024" y2="1024">
+<stop offset="0" stop-color="#1F4090"/><stop offset="0.35" stop-color="#1A3379"/><stop offset="0.75" stop-color="#132660"/><stop offset="1" stop-color="#101B4C"/></linearGradient></defs>
+<rect width="1024" height="1024" fill="url(#bg)"/>
+<g fill="none" stroke="#F6F5F1" stroke-width="40" stroke-linecap="round" stroke-linejoin="round">
+<g transform="translate(512 512) rotate(45) scale(1.06) translate(0 4)" stroke-width="37.7">
+<!-- The outline, open at the stem. -->
+<path d="M 62 226 C 160 202 218 130 218 28 C 218 -112 126 -242 0 -340 C -126 -242 -218 -112 -218 28 C -218 130 -160 202 -62 226"/>
+<!-- Stem and midrib in one stroke. -->
+<path d="M 0 330 C 0 180 28 50 0 -170"/>
+</g>
+</g>
+</svg>

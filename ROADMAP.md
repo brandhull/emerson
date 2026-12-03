@@ -26,8 +26,8 @@ a personal project, so treat "next" as my intentions, not promises.
   Tasks notes gather their folder's open tasks; archive or delete finished tasks.
 - Daily Notes with a month calendar; weekly note from a template, by hand or
   automatically on the Mac; templates for any note.
-- iPhone and iPad Tasks screen with filters; quick capture; Shortcuts actions and
-  an `emerson://` link scheme.
+- iPhone and iPad Tasks screen with filters; quick capture; Shortcuts actions, an
+  `emerson://` link scheme (also on the Mac) and a share sheet into the Inbox.
 
 **Around the notes**
 - Side panel, tabs, windows, folder view, Quick Open, whole-note search with
@@ -38,7 +38,7 @@ a personal project, so treat "next" as my intentions, not promises.
 
 ## Built but only partly tried
 - Settings syncing between devices.
-- Shortcuts actions, the other `emerson://` links, photo input on iPhone.
+- Shortcuts actions, the other `emerson://` links, photo input on iPhone, the share sheet from other apps.
 - The Mac Claude-access approval prompt and connecting it to Claude Desktop or Code.
 - Public links: the page maker, password lock and AWS template exist; nothing has
   been deployed or uploaded to a real server.
@@ -55,7 +55,7 @@ a personal project, so treat "next" as my intentions, not promises.
 - Public links: the page maker, password lock and AWS template are built; nothing has been deployed or tried, and there is no timeline.
 - Wide pages, chosen per note (the layout is built so this stays possible).
 - Links to individual blocks (the importer records the original targets).
-- Add to Calendar, keyboard shortcuts and rich sharing on iPhone and iPad.
+- Add to Calendar, keyboard shortcuts and rich sharing on iPhone and iPad; choosing a folder or note in the share sheet.
 - Replacing the hidden-glyph editor tricks if a system update breaks them.
 
 ## Not planned

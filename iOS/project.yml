@@ -17,6 +17,7 @@ targets:
     sources:
       - path: Sources
       - path: Assets.xcassets
+      - path: Shared
       # The Mac app's rules for notes, tasks, dates, search and typing, shared as they are.
       - path: ../Sources
         includes:
@@ -56,6 +57,12 @@ targets:
         script: |
           rm -rf "$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/SeedNotes"
           python3 "$SRCROOT/seed.py" "$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/SeedNotes" > /dev/null
+    dependencies:
+      - target: EmersonShare
+    entitlements:
+      path: Emerson.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.brandonhull.emerson]
     info:
       path: Info.plist
       properties:
@@ -85,6 +92,42 @@ targets:
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UIApplicationSupportsMultipleScenes: NO
+  EmersonShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Share
+      - path: Shared
+    entitlements:
+      path: Share/EmersonShare.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.brandonhull.emerson]
+    info:
+      path: Share/Info.plist
+      properties:
+        CFBundleDisplayName: Emerson
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsImageWithMaxCount: 5
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.brandonhull.emerson.share
+        PRODUCT_NAME: EmersonShare
+        TARGETED_DEVICE_FAMILY: "1,2"
+        MARKETING_VERSION: "0.3.1"
+        CURRENT_PROJECT_VERSION: 1
+        GENERATE_INFOPLIST_FILE: YES
+    postBuildScripts:
+      - name: Stamp build number
+        basedOnDependencyAnalysis: false
+        script: |
+          BUILD=$(git -C "$SRCROOT" rev-list --count HEAD 2>/dev/null || echo 1)
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD" "${TARGET_BUILD_DIR}/${INFOPLIST_PATH}"
 schemes:
   Emerson:
     build:

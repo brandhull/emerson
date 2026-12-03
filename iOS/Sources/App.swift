@@ -90,12 +90,30 @@ struct Root: View {
             return .handled
         })
         .onChange(of: width, initial: true) { nav.adapt(wide: width == .regular) }
-        .onChange(of: phase) { if phase == .active { look.apply(); store.lookAgain() } }
+        .onChange(of: phase) { if phase == .active { look.apply(); store.lookAgain(); fileCaptures() } }
         .onAppear {
             look.apply()
             guard !started else { return }
             started = true
             nav.adapt(wide: width == .regular)
+            fileCaptures()
+        }
+    }
+
+    /// Files what other apps' share sheets left, as notes in the Inbox.
+    private func fileCaptures() {
+        Task { @MainActor in
+            var made = 0
+            for (dir, item) in Captures.waiting() {
+                let pictures = item.pictures.compactMap { try? Data(contentsOf: dir.appendingPathComponent($0)) }
+                do {
+                    try await Quick.addNote(title: item.title, text: item.text, link: item.url.flatMap(URL.init(string:)),
+                                            pictures: pictures, folder: nil)
+                    try? FileManager.default.removeItem(at: dir)
+                    made += 1
+                } catch { break }
+            }
+            if made > 0 { nav.say(made == 1 ? "Added a note to the Inbox" : "Added \(made) notes to the Inbox") }
         }
     }
 }

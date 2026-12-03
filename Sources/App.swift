@@ -344,11 +344,47 @@ final class WindowModel: ObservableObject {
         make(files.count == 1 ? "Add File" : "Add Files") { try $0.attach(files, to: path, linking: linking, at: spot) }
     }
 
-    /// `emerson://note/<id>`, as put in calendar events.
+    /// What `emerson://` links do, the same as on iPhone and iPad:
+    ///
+    ///     emerson://note/<note id>            open that note
+    ///     emerson://daily[/2026-12-01]        Daily Notes, on today or a day
+    ///     emerson://tasks                     Daily Notes on today (tasks due)
+    ///     emerson://notes                     Quick Open
+    ///     emerson://search?q=words            Search (the words are not filled in)
+    ///     emerson://task?text=Buy milk&due=2026-12-03    add a task (due optional)
+    ///     emerson://new?title=T&text=words&url=https://…&folder=Name    make a note
     func openLink(_ url: URL) {
-        guard url.scheme == "emerson", url.host() == "note",
-              let page = store?.page(withID: url.lastPathComponent) else { return }
-        open(page.path)
+        guard url.scheme == "emerson", let action = url.host(), let store else { return }
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func value(_ name: String) -> String? { items.first { $0.name == name }?.value.flatMap { $0.isEmpty ? nil : $0 } }
+        let rest = url.pathComponents.dropFirst().first
+        switch action {
+        case "note":
+            if let page = store.page(withID: url.lastPathComponent) { open(page.path) }
+        case "daily":
+            openDaily(on: rest.flatMap { Day.date($0) != nil ? $0 : nil })
+        case "tasks": openDaily()
+        case "notes": showQuickOpen()
+        case "search": showSearch()
+        case "task":
+            guard let text = value("text") else { return }
+            let day = value("due").flatMap { Day.date($0) != nil ? $0 : nil } ?? Day.today
+            make("Add Task", saying: "Task added") { try $0.addTask(text, on: day) }
+        case "new":
+            let folder = value("folder").flatMap { name in
+                store.noteFolders.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }?.path
+            } ?? store.root
+            do {
+                let path = try store.addNote(value("title") ?? "Untitled", in: folder)
+                let body = [value("text"), value("url").map { "[\($0)](\($0))" }].compactMap { $0 }.joined(separator: "\n\n")
+                if !body.isEmpty, let old = try? String(contentsOfFile: path, encoding: .utf8) {
+                    try Library.write(old.trimmingCharacters(in: .newlines) + "\n\n" + body + "\n", to: path)
+                    store.reload()
+                }
+                open(path)
+            } catch { notice = Notice(text: error.localizedDescription) }
+        default: break
+        }
     }
 
     /// Opens a Finder window with the note's file picked out, wherever the
