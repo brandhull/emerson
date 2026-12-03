@@ -992,6 +992,7 @@ struct PageMenu: View {
 
     var body: some View {
         Button("Open") { window.open(path) }
+        Button("Edit") { window.edit(path) }
         Button("Open in New Tab") { window.open(path, newTab: true) }
         Button("Open in New Window") { openWindow(id: "page", value: path) }
         Button("Show in Finder") { window.showInFinder(path) }
@@ -1002,6 +1003,7 @@ struct PageMenu: View {
         Divider()
         Button(store.pages[path]?.starred == true ? "Remove Star" : "Star") { window.toggleStar(path) }
         Button("Move to…") { window.showMove(path) }
+        Button("Add Sub-note…") { window.open(path); window.showNewSubPage(path) }
         if let page = store.pages[path] {
             Menu("Font") {
                 Button { window.setFont(path, nil) } label: {

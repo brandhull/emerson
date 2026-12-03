@@ -167,6 +167,7 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSLa
     }
     var choices = Choices() { didSet { if choices != oldValue { applyChoices() } } }
     private var scrolling: NSObjectProtocol?
+    private var carrier: ScrollCarrier?
     private var tools: ArrowHost<EditorTools>?
     private var menu: MenuState?
     private var menuView: ArrowHost<CursorMenu>?
@@ -240,6 +241,8 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSLa
         scroll.documentView = textView
 
         window?.editor = self
+        carrier = ScrollCarrier(path: path, window: window)
+        carrier?.attach(scroll)
         token = store.addEditor { [weak self] in self?.save() }
         quitting = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
                                                           object: nil, queue: .main) { [weak self] _ in

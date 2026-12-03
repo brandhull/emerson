@@ -39,7 +39,16 @@ final class WindowModel: ObservableObject {
     @Published var panel: Panel?
     @Published var found: Found?
     /// Whether the page on screen is open for editing.
-    @Published var editing = false
+    @Published var editing = false {
+        willSet {
+            // Reading and editing keep the same place in the note.
+            guard newValue != editing else { return }
+            carry = lastScroll
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.carry = nil }
+        }
+    }
+    var lastScroll: Carried?
+    var carry: Carried?
     weak var editor: EditorController?
     @Published var notice: Notice?
     /// A picture being shown larger.
@@ -359,6 +368,13 @@ final class WindowModel: ObservableObject {
             return
         }
         editing.toggle()
+    }
+
+    /// Opens a note and starts editing it (the Edit choice in menus and Daily Notes).
+    func edit(_ path: String) {
+        open(path)
+        guard current == path, store?.pages[path] != nil, !editing else { return }
+        toggleEditing()
     }
 
     func showNewSubPage(_ path: String?) {
@@ -888,6 +904,16 @@ struct RootView: View {
                     SteadyScroll { scroll in
                         PageContent(page: page, palette: palette, scroll: scroll)
                             .fontDesign(page.shownFont.design)
+                            .background(ScrollCarry(path: page.path, window: window))
+                    }
+                    // Anywhere on the note, blank space included (rows and
+                    // tasks keep their own menus).
+                    .contentShape(Rectangle())
+                    .contextMenu {
+                        Button("Edit") { window.edit(page.path) }
+                        Button("Move to…") { window.showMove(page.path) }
+                        Button("Delete", role: .destructive) { window.delete(page.path) }
+                        Button("Add Sub-note…") { window.showNewSubPage(page.path) }
                     }
                     // Files dragged from Finder are kept with the note;
                     // holding Option links to the originals instead.
@@ -1185,7 +1211,7 @@ struct EmersonCommands: Commands {
             .keyboardShortcut("w")
         }
         CommandGroup(after: .sidebar) {
-            Button("Show or Hide Side Panel") { window?.toggleSidebar() }.keyboardShortcut("\\")
+            Button("Show or Hide Side Panel") { window?.toggleSidebar() }.keyboardShortcut("/")
             Button("Back") { window?.back() }.keyboardShortcut("[")
             Button("Forward") { window?.forward() }.keyboardShortcut("]")
             Button("Next Tab") { window?.step(1) }.keyboardShortcut("]", modifiers: [.command, .shift])

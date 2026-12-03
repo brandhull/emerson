@@ -247,6 +247,8 @@ private struct DayRow: View {
             .buttonStyle(.plain)
             .contextMenu { PageMenu(path: note.path) }
             // Out of the way until the day is chosen or pointed at.
+            quiet("Edit") { window.edit(note.path) }
+                .opacity(day == today || focused || hovering ? 1 : 0.001)
             quiet("Change Date") { window.showChangeDate(note.path) }
                 .opacity(day == today || focused || hovering ? 1 : 0.001)
         }

@@ -68,7 +68,8 @@ them on the go.
 - **Daily notes** with a month calendar, the tasks due each day, and the ability
   to move a note to another date.
 - **Everything you'd expect from a notes app:** side panel with starred notes and
-  folders, tabs and windows, Quick Open (⌘O), search inside notes, templates and
+  folders (⌘/ shows or hides it), tabs and windows, Quick Open (⌘O), a right-click menu
+  anywhere in a note (Edit, Move, Delete, Add Sub-note), search inside notes, templates and
   an optional weekly note, drag and drop, rename and move with links repaired,
   Recently Deleted, version history, and undo for most changes.
 - **Safe with files.** Edits made elsewhere appear on their own, a failed save
