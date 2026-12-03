@@ -646,6 +646,12 @@ struct SteadyScroll<Content: View>: View {
     @ViewBuilder let content: (ScrollViewProxy) -> Content
     @State private var open: CGFloat = 0     // the width left beside a scroll bar
 
+    /// The room a scroll bar takes beside the page: none for the overlay kind.
+    private var bar: CGFloat {
+        NSScroller.preferredScrollerStyle == .legacy
+            ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
+    }
+
     var body: some View {
         GeometryReader { pane in
             ScrollViewReader { scroll in
@@ -657,8 +663,8 @@ struct SteadyScroll<Content: View>: View {
                         .frame(height: 0)
                         // Laid out across the whole pane; a bar covers only margin.
                         content(scroll)
-                            .frame(width: pane.size.width)
-                            .frame(width: open > 0 ? open : pane.size.width, alignment: .leading)
+                            .frame(width: pane.size.width - bar)
+                            .frame(width: open > 0 ? min(open, pane.size.width - bar) : pane.size.width - bar, alignment: .leading)
                             .frame(minHeight: pane.size.height, alignment: .top)
                             .modifier(PageMenuArea(menu: menu))
                     }
