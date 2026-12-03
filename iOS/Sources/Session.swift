@@ -93,14 +93,25 @@ final class Session: ObservableObject {
     /// A folder in iCloud Drive may hold notes this device hasn't downloaded.
     /// Asks for them all first, with a count, so opening isn't left waiting on
     /// the network note by note.
+    private var preparing: Task<Void, Never>?
+
     private func prepare(_ url: URL) {
         stage = .preparing(done: 0, total: 0)
-        Task {
+        preparing = Task {
             await Downloader.fetchAll(in: url) { [weak self] done, total in
                 self?.stage = .preparing(done: done, total: total)
             }
+            guard case .preparing = stage else { return }
             open(path: url.path, name: url.lastPathComponent)
         }
+    }
+
+    /// Stops waiting for iCloud and opens what is here; the rest keeps
+    /// arriving, since `keepFetching` goes on asking for it.
+    func openNow() {
+        guard case .preparing = stage, let path = scoped?.path else { return }
+        preparing?.cancel()
+        open(path: path, name: URL(fileURLWithPath: path).lastPathComponent)
     }
 
     /// iCloud puts a changed note on this device only when something asks for it.
@@ -161,11 +172,16 @@ enum Downloader {
         guard !start.isEmpty else { return }
         for url in start { try? FileManager.default.startDownloadingUbiquitousItem(at: url) }
         let total = start.count
+        // Stops waiting once nothing has arrived for half a minute (the rest
+        // goes on arriving after the notes open), or after ten minutes.
         let until = Date().addingTimeInterval(600)
-        while Date() < until {
+        var best = total, lastGain = Date()
+        while Date() < until, !Task.isCancelled {
             let left = await Task.detached { missing(in: folder) }.value.count
             await progress(max(total - left, 0), total)
             if left == 0 { return }
+            if left < best { best = left; lastGain = Date() }
+            else if Date().timeIntervalSince(lastGain) > 30 { return }
             try? await Task.sleep(for: .seconds(1))
         }
     }

@@ -22,6 +22,11 @@ struct Welcome: View {
                     ProgressView(value: Double(done), total: Double(max(total, 1))).padding(.top, 20)
                     Text("\(done) of \(total)").font(Typo.footnote.monospacedDigit()).foregroundStyle(palette.secondary)
                         .padding(.top, 6)
+                    Button { session.openNow() } label: {
+                        Text("Open Now").font(Typo.body.weight(.medium)).foregroundStyle(palette.accent)
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                    }
+                    .buttonStyle(.plain).padding(.top, 20)
                 } else {
                     ProgressView().padding(.top, 20)
                 }
