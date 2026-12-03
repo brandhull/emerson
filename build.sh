@@ -4,6 +4,9 @@ set -e
 cd "$(dirname "$0")"
 [ -d Notes ] || python3 fake_notes.py
 APP="Emerson.app"
+# One version for the Mac and iPhone/iPad apps; keep MARKETING_VERSION in iOS/project.yml the same.
+VERSION="0.3.0"
+BUILD=$(git rev-list --count HEAD 2>/dev/null || echo 1)
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
@@ -13,6 +16,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>Emerson</string>
 <key>CFBundleIdentifier</key><string>com.brandonhull.emerson</string>
 <key>CFBundleName</key><string>Emerson</string>
+<key>CFBundleShortVersionString</key><string>0.0.0</string>
+<key>CFBundleVersion</key><string>0</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
@@ -24,6 +29,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict></array>
 </dict></plist>
 PLIST
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" -c "Set :CFBundleVersion $BUILD" "$APP/Contents/Info.plist"
 xcrun swiftc -O -parse-as-library -target arm64-apple-macos14.0 Sources/*.swift -o "$APP/Contents/MacOS/Emerson"
 # The MCP server Claude starts, built from the same rules as the app.
 xcrun swiftc -O -target arm64-apple-macos14.0 MCP/main.swift Sources/MCPLink.swift Sources/Tasks.swift Sources/Days.swift \

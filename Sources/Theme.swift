@@ -248,10 +248,24 @@ struct SettingsView: View {
                 }
                 SafekeepingSettings()
                 PublicLinkSettings()
+                Section {
+                    LabeledContent("Version", value: AppVersion.text)
+                }
             }
             .formStyle(.grouped)
             .frame(width: 450)
         }
         .frame(width: 901, height: 830)
+    }
+}
+
+
+/// The version and build number, as in Settings: `0.3.0 (97)`.
+enum AppVersion {
+    static var text: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        return "\(version) (\(build))"
     }
 }

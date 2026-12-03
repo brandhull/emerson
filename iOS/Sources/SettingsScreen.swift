@@ -58,6 +58,9 @@ struct SettingsSheet: View {
             }
             PublicLinkSettings()
             Section {
+                LabeledContent("Version", value: AppVersion.text)
+            }
+            Section {
                 LabeledContent("Notes", value: session.folderName)
                 Button("Choose a Different Folder…") {
                     dismiss()
@@ -79,5 +82,16 @@ struct SettingsSheet: View {
                      : "Changes here and on your other devices reach each other through iCloud Drive.")
             }
         }
+    }
+}
+
+
+/// The version and build number, as in Settings: `0.3.0 (97)`.
+enum AppVersion {
+    static var text: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        return "\(version) (\(build))"
     }
 }
