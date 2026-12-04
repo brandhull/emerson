@@ -29,6 +29,8 @@ struct DayRequest: Equatable {
 final class WindowModel: ObservableObject {
     /// Stands for the Daily Notes view wherever a tab holds a page's path.
     static let daily = "@daily"
+    /// And for the Tasks view.
+    static let tasks = "@tasks"
     @Published var dayRequest: DayRequest?
     /// The folder the sort buttons work on: the one last clicked, or holding
     /// the note last opened.
@@ -146,7 +148,8 @@ final class WindowModel: ObservableObject {
 
     /// A tab shows a note, a folder's notes or Daily Notes.
     private func exists(_ path: String) -> Bool {
-        path == Self.daily ? store?.dailyEnabled == true
+        path == Self.tasks ? store != nil
+            : path == Self.daily ? store?.dailyEnabled == true
             : store?.pages[path] != nil || store?.folder(at: path) != nil
     }
 
@@ -180,6 +183,8 @@ final class WindowModel: ObservableObject {
         if store?.dailyEnabled == true { open(Self.daily) }
         else if let first = store?.recentPages.first(where: { !gone($0.path) }) { open(first.path) }
     }
+
+    func openTasks(newTab: Bool = false) { open(Self.tasks, newTab: newTab) }
 
     func openDaily(on day: String? = nil, newTab: Bool = false) {
         guard store?.dailyEnabled == true else { return }
@@ -363,7 +368,7 @@ final class WindowModel: ObservableObject {
             if let page = store.page(withID: url.lastPathComponent) { open(page.path) }
         case "daily":
             openDaily(on: rest.flatMap { Day.date($0) != nil ? $0 : nil })
-        case "tasks": openDaily()
+        case "tasks": openTasks()
         case "notes": showQuickOpen()
         case "search": showSearch()
         case "task":
@@ -931,7 +936,9 @@ struct RootView: View {
                 if let page, store.conflicts.contains(where: { $0.path == page.path }) {
                     ConflictBanner(palette: palette, path: page.path)
                 }
-                if window.current == WindowModel.daily {
+                if window.current == WindowModel.tasks {
+                    TasksView(palette: palette).id(window.selected)
+                } else if window.current == WindowModel.daily {
                     DailyView(palette: palette).id(window.selected)
                 } else if let page, window.editing, !page.unreadable, !page.locked || page.open {
                     EditorPane(page: page, palette: palette)
@@ -1083,7 +1090,10 @@ struct RootView: View {
 
     @ViewBuilder
     private func title(_ page: Page?, _ palette: Palette) -> some View {
-        if window.current == WindowModel.daily {
+        if window.current == WindowModel.tasks {
+            Text("Tasks").font(.system(size: 13, weight: .semibold)).foregroundStyle(palette.text).fixedSize()
+                .id(WindowModel.tasks)
+        } else if window.current == WindowModel.daily {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Daily Notes").font(.system(size: 13, weight: .semibold)).foregroundStyle(palette.text)
                 Text(Day.format(Day.today, "EEEE, MMMM d")).font(.system(size: 11)).foregroundStyle(palette.secondary)
@@ -1139,7 +1149,7 @@ struct RootView: View {
                 let selected = tab.id == window.selected
                 HStack(spacing: 4) {
                     Button { window.selected = tab.id } label: {
-                        Text(tab.path == WindowModel.daily ? "Daily Notes"
+                        Text(tab.path == WindowModel.tasks ? "Tasks" : tab.path == WindowModel.daily ? "Daily Notes"
                              : store.pages[tab.path]?.title ?? store.folder(at: tab.path)?.name ?? "")
                             .font(.system(size: 12, weight: selected ? .semibold : .regular))
                             .foregroundStyle(selected ? palette.text : palette.secondary)

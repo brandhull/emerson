@@ -108,7 +108,11 @@ struct SidePanel: View {
                 ForEach(store.tree.pages.compactMap { store.pages[$0] }) { row($0.title, "doc.text", .note($0.path)) }
             } header: {
                 HStack {
-                    Button("Folders") { nav.choose(.notes) }.buttonStyle(.plain)
+                    // The word only shows while there are folders to name.
+                    if store.tree.folders.contains(where: { $0.path != store.templatesFolder
+                        && !($0.path == inbox && $0.pages.isEmpty && $0.folders.isEmpty) }) {
+                        Button("Folders") { nav.choose(.notes) }.buttonStyle(.plain)
+                    }
                     Spacer(minLength: 4)
                     if sortFolder != store.root {
                         Text((sortFolder as NSString).lastPathComponent).font(.system(size: 10))

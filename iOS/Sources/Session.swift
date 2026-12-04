@@ -119,7 +119,30 @@ final class Session: ObservableObject {
     /// every few seconds, and the folder is looked at again as they land.
     private var nudge: Task<Void, Never>?
 
+    /// iCloud tells the app when the files in the folder change. That is the
+    /// signal other iCloud apps go by, so the folder is read again at once.
+    private var query: NSMetadataQuery?
+    private var queryWatchers: [NSObjectProtocol] = []
+
+    private func watchICloud(_ url: URL) {
+        query?.stop()
+        queryWatchers.forEach { NotificationCenter.default.removeObserver($0) }
+        queryWatchers = []
+        let q = NSMetadataQuery()
+        q.searchScopes = [NSMetadataQueryUbiquitousDocumentsScope, NSMetadataQueryAccessibleUbiquitousExternalDocumentsScope]
+        q.predicate = NSPredicate(format: "%K BEGINSWITH %@", NSMetadataItemPathKey, url.path)
+        q.notificationBatchingInterval = 1
+        for name in [Notification.Name.NSMetadataQueryDidUpdate, .NSMetadataQueryDidFinishGathering] {
+            queryWatchers.append(NotificationCenter.default.addObserver(forName: name, object: q, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.store?.lookAgain() }
+            })
+        }
+        q.start()
+        query = q
+    }
+
     private func keepFetching(_ url: URL) {
+        watchICloud(url)
         nudge?.cancel()
         guard url.path.contains("Mobile Documents") || url.path.contains("CloudDocs") || scoped != nil else { return }
         nudge = Task { [weak self] in
@@ -127,7 +150,8 @@ final class Session: ObservableObject {
                 try? await Task.sleep(for: .seconds(4))
                 let waiting = await Task.detached { Downloader.missing(in: url) }.value
                 for file in waiting { try? FileManager.default.startDownloadingUbiquitousItem(at: file) }
-                if !waiting.isEmpty { self?.store?.lookAgain() }
+                // Always looked at again, so a note changed on another device shows without waiting.
+                self?.store?.lookAgain()
             }
         }
     }

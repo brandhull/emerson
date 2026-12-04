@@ -2,6 +2,7 @@ import SwiftUI
 
 enum SidebarSelection: Hashable {
     case daily
+    case tasks
     case folder(String)
     case starred(String)
     case page(String)
@@ -24,12 +25,14 @@ struct Sidebar: View {
         Binding(
             get: {
                 guard let current = window.current else { return nil }
+                if current == WindowModel.tasks { return .tasks }
                 if current == WindowModel.daily { return .daily }
                 if store.folder(at: current) != nil { return .folder(current) }
                 return pickedStar == current ? .starred(current) : .page(current)
             },
             set: { new in
                 switch new {
+                case .tasks: pickedStar = nil; window.openTasks(newTab: NSEvent.modifierFlags.contains(.command))
                 case .daily: pickedStar = nil; window.openDaily(newTab: NSEvent.modifierFlags.contains(.command))
                 case .folder(let path), .page(let path): pickedStar = nil; window.openFromClick(path)
                 case .starred(let path): pickedStar = path; window.openFromClick(path)
@@ -42,7 +45,9 @@ struct Sidebar: View {
     /// "Folders" and the sort buttons, set out like the "Starred" heading.
     private var foldersHeading: some View {
         HStack(spacing: 6) {
-            Text("Folders").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).fixedSize()
+            if store.tree.folders.contains(where: { $0.path != store.templatesFolder }) {
+                Text("Folders").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).fixedSize()
+            }
             SortControl(folder: window.sortFolder ?? store.root, palette: palette)
         }
         // Rows sit further in than headings do.
@@ -76,6 +81,9 @@ struct Sidebar: View {
                              selected: selection.wrappedValue == .daily)
                     .tag(SidebarSelection.daily)
             }
+            SidebarLabel(title: "Tasks", symbol: "checkmark.square", palette: palette,
+                         selected: selection.wrappedValue == .tasks)
+                .tag(SidebarSelection.tasks)
             SidebarLabel(title: "Notes", symbol: "folder", palette: palette,
                          selected: selection.wrappedValue == .folder(store.root))
                 .tag(SidebarSelection.folder(store.root))

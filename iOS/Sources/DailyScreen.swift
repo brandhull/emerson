@@ -89,7 +89,9 @@ struct DaySection: View {
                 TaskRow(path: task.path, index: task.index, text: task.text,
                         due: task.due == day ? nil : task.due)
             }
-            if let note, !note.body.isEmpty {
+            // While a screen is pushed over this one (the editor, say) the same note is
+            // not drawn here as well: the real devices crashed laying both out at once.
+            if let note, !note.body.isEmpty, !nav.coveredByPush {
                 PageBody(page: note).padding(.top, tasks.isEmpty ? 2 : 14)
             }
             if focus {

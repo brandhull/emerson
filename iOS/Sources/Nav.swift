@@ -134,6 +134,9 @@ final class Nav: ObservableObject {
     var index: Int { tabs.firstIndex { $0.id == tab } ?? 0 }
     var current: Route { wide ? tabs[index].current : paths[area]?.last ?? area.root }
 
+    /// Whether another screen has been pushed over the one at the start.
+    var coveredByPush: Bool { wide ? !tabs[index].path.isEmpty : !(paths[area] ?? []).isEmpty }
+
     func open(_ route: Route) {
         if wide { tabs[index].path.append(route) }
         else { paths[area, default: []].append(route) }

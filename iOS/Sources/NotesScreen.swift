@@ -46,7 +46,7 @@ struct NotesScreen: View {
                     ForEach(store.starred) { NoteRow(page: $0, context: store.context(of: $0)) }
                 }
             }
-            GroupLabel(words: "Folders")
+            if !folders.isEmpty { GroupLabel(words: "Folders") }
             ForEach(folders) { FolderRow(folder: $0) }
             QuietButton(title: "New Folder", symbol: "folder.badge.plus") { nav.sheet = .newFolder(in: store.root) }
             if !loose.isEmpty {
