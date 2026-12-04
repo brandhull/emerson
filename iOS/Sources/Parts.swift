@@ -128,24 +128,24 @@ struct NoteRow: View {
             .buttonStyle(.plain)
             .opacity(slide < -8 ? 1 : 0)
             .accessibilityHidden(slide == 0)
-            Button {
-                if slide != 0 { withAnimation(.snappy) { slide = 0 } } else { nav.open(.note(page.path)) }
-            } label: {
-                HStack(spacing: 14) {
-                    PageIcon()
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(title ?? page.title).font(Typo.body).foregroundStyle(look.palette.text)
-                            .lineLimit(2)
-                        Text([date, context, preview.isEmpty ? "Empty note" : preview].compactMap { $0 }
-                            .joined(separator: " · "))
-                            .font(Typo.subheadline).foregroundStyle(look.palette.secondary).lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
+            HStack(spacing: 14) {
+                PageIcon()
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title ?? page.title).font(Typo.body).foregroundStyle(look.palette.text)
+                        .lineLimit(2)
+                    Text([date, context, preview.isEmpty ? "Empty note" : preview].compactMap { $0 }
+                        .joined(separator: " · "))
+                        .font(Typo.subheadline).foregroundStyle(look.palette.secondary).lineLimit(1)
                 }
-                .padding(.vertical, 10)
-                .contentShape(Rectangle())
+                Spacer(minLength: 0)
             }
-            .buttonStyle(.plain)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+            // A tap, not a Button: a Button also fires when a drag ends over it, which shut the row again.
+            .onTapGesture {
+                if slide != 0 { withAnimation(.snappy) { slide = 0 } } else { nav.open(.note(page.path)) }
+            }
+            .accessibilityAddTraits(.isButton)
             .background(look.palette.background)
             .offset(x: slide)
             .simultaneousGesture(
@@ -155,8 +155,8 @@ struct NoteRow: View {
                         let start: CGFloat = slide <= -reveal ? -reveal : 0
                         slide = min(0, max(-reveal - 20, start + drag.translation.width))
                     }
-                    .onEnded { drag in
-                        guard abs(drag.translation.width) > abs(drag.translation.height) * 1.5 else { return }
+                    .onEnded { _ in
+                        guard slide != 0 else { return }
                         withAnimation(.snappy) { slide = slide < -reveal / 2 ? -reveal : 0 }
                     }
             )

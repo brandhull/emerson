@@ -88,7 +88,7 @@ struct SidePanel: View {
         let inbox = store.root + "/Inbox"
         List {
             Section {
-                ForEach(Area.allCases.filter { $0 != .notes }) { area in
+                ForEach(Area.allCases) { area in
                     row(area.title, area.symbol, area.root)
                 }
             }

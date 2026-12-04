@@ -93,14 +93,14 @@ enum PageMover {
 
         var record = MoveRecord(relocation: move, rewritten: rewritten)
         if !files.fileExists(atPath: target) {
-            try files.createDirectory(atPath: target, withIntermediateDirectories: false)
+            try Coordinated.makeDirectory(target, intermediate: false)
             record.createdFolder = target
         }
         try relocate(move)
         for file in rewritten { try Library.write(file.after, to: file.path) }
         // A page whose last sub-page left no longer needs its folder.
         if files.fileExists(atPath: oldFolder + ".md"), isEmpty(oldFolder) {
-            try files.removeItem(atPath: oldFolder)
+            try Coordinated.remove(oldFolder)
             record.removedFolder = oldFolder
         }
         return record
@@ -157,11 +157,11 @@ enum PageMover {
               !renamed || (!files.fileExists(atPath: move.from + file) && !files.fileExists(atPath: move.from))
         else { throw MoveError.changedSince }
         if let folder = record.removedFolder, !files.fileExists(atPath: folder) {
-            try files.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            try Coordinated.makeDirectory(folder, intermediate: true)
         }
         for file in record.rewritten { try Library.write(file.before, to: file.path) }
         if record.isFolder { try shift(move.to, to: move.from) } else { try relocate(move.reversed) }
-        if let folder = record.createdFolder, isEmpty(folder) { try files.removeItem(atPath: folder) }
+        if let folder = record.createdFolder, isEmpty(folder) { try Coordinated.remove(folder) }
     }
 
     /// Moves a page's file and the folder of its sub-pages, or neither.
@@ -179,10 +179,10 @@ enum PageMover {
     /// Moves one file or folder, including to the same name in other capitals.
     static func shift(_ from: String, to: String) throws {
         if from == to { return }
-        guard from.lowercased() == to.lowercased() else { return try files.moveItem(atPath: from, toPath: to) }
+        guard from.lowercased() == to.lowercased() else { return try Coordinated.move(from, to: to) }
         let between = from + ".renaming-" + UUID().uuidString
-        try files.moveItem(atPath: from, toPath: between)
-        try files.moveItem(atPath: between, toPath: to)
+        try Coordinated.move(from, to: between)
+        try Coordinated.move(between, to: to)
     }
 
     static func isEmpty(_ folder: String) -> Bool {

@@ -60,6 +60,8 @@ struct Column<Content: View>: View {
         }
         .contentMargins(.bottom, nav.wide ? 40 : 110, for: .scrollContent)
         .scrollDismissesKeyboard(.interactively)
+        // Pull down to ask iCloud for what hasn't arrived and to send what hasn't gone.
+        .refreshable { await Session.shared.refresh() }
     }
 }
 

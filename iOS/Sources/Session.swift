@@ -132,6 +132,43 @@ final class Session: ObservableObject {
         }
     }
 
+    /// Pull to refresh. An app can't force iCloud to move files, only ask: this
+    /// asks for every file that hasn't arrived, prods the ones that haven't
+    /// gone up, waits a little, then reads the folder again and says what is
+    /// still on its way.
+    func refresh() async {
+        guard let store, let nav else { return }
+        let root = URL(fileURLWithPath: store.root)
+        let isCloud = root.path.contains("Mobile Documents") || root.path.contains("CloudDocs") || scoped != nil
+        guard isCloud else { store.reload(); nav.say("Notes reloaded"); return }
+        let seen = await Task.detached { Downloader.survey(root) }.value
+        guard seen.cloud || seen.cloudFiles > 0 else {
+            store.reload()
+            nav.say("This folder isn't in iCloud Drive, so nothing syncs. See Settings.")
+            return
+        }
+        var down = await Task.detached { Downloader.missing(in: root) }.value
+        var up = await Task.detached { Downloader.pendingUploads(in: root) }.value
+        for file in down { try? FileManager.default.startDownloadingUbiquitousItem(at: file) }
+        await Task.detached { Downloader.prod(up) }.value
+        var tries = 0
+        while (!down.isEmpty || !up.isEmpty), tries < 12, !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(1))
+            down = await Task.detached { Downloader.missing(in: root) }.value
+            up = await Task.detached { Downloader.pendingUploads(in: root) }.value
+            tries += 1
+        }
+        store.reload()
+        if down.isEmpty, up.isEmpty {
+            nav.say("Notes are up to date with iCloud")
+        } else {
+            var parts: [String] = []
+            if !down.isEmpty { parts.append("\(down.count) still to come down") }
+            if !up.isEmpty { parts.append("\(up.count) still to go up") }
+            nav.say("iCloud is still working: " + parts.joined(separator: ", "))
+        }
+    }
+
     private func open(path: String, name: String) {
         keepFetching(URL(fileURLWithPath: path))
         let store = NoteStore(root: path)
@@ -165,6 +202,59 @@ enum Downloader {
             if let status = values.ubiquitousItemDownloadingStatus, status != .current { found.append(url) }
         }
         return found
+    }
+
+    struct Survey {
+        var cloud: Bool
+        var total = 0, cloudFiles = 0, down = 0, up = 0
+        /// Where in the folder the files still to go up are.
+        var upNames: [String] = []
+    }
+
+    /// What this device knows about a folder: whether iCloud Drive holds it, how
+    /// many of its files are iCloud's, and how many are still on their way.
+    static func survey(_ folder: URL) -> Survey {
+        let isCloud = (try? folder.resourceValues(forKeys: [.isUbiquitousItemKey]).isUbiquitousItem) ?? false
+        var result = Survey(cloud: isCloud)
+        let keys: [URLResourceKey] = [.isUbiquitousItemKey, .ubiquitousItemIsUploadedKey, .ubiquitousItemDownloadingStatusKey, .isDirectoryKey]
+        guard let walk = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: keys, options: []) else { return result }
+        for case let url as URL in walk {
+            let name = url.lastPathComponent
+            if name.hasPrefix("."), name.hasSuffix(".icloud") { result.total += 1; result.cloudFiles += 1; result.down += 1; continue }
+            guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isDirectory != true else { continue }
+            result.total += 1
+            if values.isUbiquitousItem == true {
+                result.cloudFiles += 1
+                if values.ubiquitousItemIsUploaded == false {
+                    result.up += 1
+                    if result.upNames.count < 8 { result.upNames.append(String(url.path.dropFirst(folder.path.count + 1))) }
+                }
+                if let status = values.ubiquitousItemDownloadingStatus, status != .current { result.down += 1 }
+            }
+        }
+        return result
+    }
+
+    /// Files here that iCloud hasn't finished sending up.
+    static func pendingUploads(in folder: URL) -> [URL] {
+        var found: [URL] = []
+        let keys: [URLResourceKey] = [.isUbiquitousItemKey, .ubiquitousItemIsUploadedKey, .isDirectoryKey]
+        guard let walk = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: keys, options: []) else { return [] }
+        for case let url as URL in walk {
+            guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isUbiquitousItem == true,
+                  values.isDirectory != true else { continue }
+            if values.ubiquitousItemIsUploaded == false { found.append(url) }
+        }
+        return found
+    }
+
+    /// A coordinated look at each file, which is the nearest an app gets to
+    /// asking iCloud to send it now.
+    static func prod(_ files: [URL]) {
+        for file in files {
+            var blocked: NSError?
+            NSFileCoordinator().coordinate(readingItemAt: file, options: [], error: &blocked) { _ in }
+        }
     }
 
     static func fetchAll(in folder: URL, progress: @escaping @MainActor (Int, Int) -> Void) async {

@@ -55,7 +55,7 @@ struct DeletedSheet: View {
         let all = store.deleted
         nav.attempt {
             for entry in all {
-                try FileManager.default.removeItem(atPath: Library.bin(store.root) + "/" + entry.id)
+                try Coordinated.remove(Library.bin(store.root) + "/" + entry.id)
             }
             store.reload()
         }
@@ -76,7 +76,7 @@ struct DeletedSheet: View {
     /// There is no Trash to move it to here, so it is removed outright.
     private func forget(_ entry: Deleted) {
         nav.attempt {
-            try FileManager.default.removeItem(atPath: Library.bin(store.root) + "/" + entry.id)
+            try Coordinated.remove(Library.bin(store.root) + "/" + entry.id)
             store.reload()
         }
     }

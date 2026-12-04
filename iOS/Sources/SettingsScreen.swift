@@ -13,6 +13,7 @@ struct SettingsSheet: View {
     @AppStorage(Writing.smartQuotes) private var smartQuotes = true
     @AppStorage(Writing.spelling) private var spelling = true
     @AppStorage(Writing.correction) private var correction = true
+    @State private var survey: Downloader.Survey?
 
     var body: some View {
         SheetFrame(title: "Settings", confirm: nil) {
@@ -62,6 +63,17 @@ struct SettingsSheet: View {
             }
             Section {
                 LabeledContent("Notes", value: session.folderName)
+                if !session.invented {
+                    // What the phone itself knows about this folder, to see why a change may not be travelling.
+                    LabeledContent("Folder", value: Self.shortPath(store.root))
+                    LabeledContent("In iCloud Drive", value: survey.map { $0.cloud ? "Yes" : "No, on this device only" } ?? "…")
+                    if let survey, survey.cloud {
+                        LabeledContent("Files", value: "\(survey.total), \(survey.cloudFiles) in iCloud")
+                        LabeledContent("Waiting to download", value: "\(survey.down)")
+                        LabeledContent("Waiting to upload", value: "\(survey.up)")
+                        ForEach(survey.upNames, id: \.self) { Text($0).font(.footnote).foregroundStyle(.secondary) }
+                    }
+                }
                 Button("Choose a Different Folder…") {
                     dismiss()
                     session.chooseAgain()
@@ -82,6 +94,16 @@ struct SettingsSheet: View {
                      : "Changes here and on your other devices reach each other through iCloud Drive.")
             }
         }
+        .task {
+            let root = URL(fileURLWithPath: store.root)
+            survey = await Task.detached { Downloader.survey(root) }.value
+        }
+    }
+
+    /// The last parts of a path, enough to tell which folder it is.
+    static func shortPath(_ path: String) -> String {
+        let parts = path.split(separator: "/")
+        return parts.suffix(3).joined(separator: "/")
     }
 }
 

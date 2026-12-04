@@ -76,6 +76,9 @@ struct Sidebar: View {
                              selected: selection.wrappedValue == .daily)
                     .tag(SidebarSelection.daily)
             }
+            SidebarLabel(title: "Notes", symbol: "folder", palette: palette,
+                         selected: selection.wrappedValue == .folder(store.root))
+                .tag(SidebarSelection.folder(store.root))
             if !store.starred.isEmpty {
                 Section("Starred", isExpanded: $starredExpanded) {
                     ForEach(store.starred) { page in

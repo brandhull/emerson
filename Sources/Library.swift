@@ -194,7 +194,7 @@ enum Library {
         let title = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { throw LibraryError.emptyName }
         let folder = String(path.dropLast(3))
-        try files.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        try Coordinated.makeDirectory(folder, intermediate: true)
         let name = free(fileName(title), in: folder)
         try write(blank(titled: title), to: "\(folder)/\(name).md")
         let label = title.replacingOccurrences(of: "[", with: "\\[").replacingOccurrences(of: "]", with: "\\]")
@@ -214,7 +214,7 @@ enum Library {
         let title = wanted.isEmpty ? old : wanted
         // A note can't be made inside the template it is made from.
         guard !(folder + "/").hasPrefix(base + "/") else { throw LibraryError.insideTemplate }
-        try files.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        try Coordinated.makeDirectory(folder, intermediate: true)
         let new = "\(folder)/\(free(fileName(title), in: folder))"
         let move = Relocation(from: base, to: new)
 
@@ -321,7 +321,7 @@ enum Library {
 
     static func newFolder(_ typed: String, in parent: String, root: String) throws -> String {
         let path = "\(parent)/\(try folderName(typed, in: parent, root: root, now: nil))"
-        try files.createDirectory(atPath: path, withIntermediateDirectories: false)
+        try Coordinated.makeDirectory(path, intermediate: false)
         return path
     }
 
@@ -493,7 +493,7 @@ enum Library {
     private static func box(_ info: Info, root: String) throws -> Deleted {
         let id = UUID().uuidString
         let folder = bin(root) + "/" + id
-        try files.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        try Coordinated.makeDirectory(folder, intermediate: true)
         try JSONEncoder().encode(info).write(to: URL(fileURLWithPath: folder + "/info.json"))
         return Deleted(id: id, title: info.title, isFolder: info.isFolder, original: info.original,
                        parent: info.parent, date: info.date)
@@ -519,7 +519,7 @@ enum Library {
         try PageMover.relocate(Relocation(from: base, to: to))
         if let parent { try write(parent.after, to: parent.path) }
         // A page whose last sub-page left no longer needs its folder.
-        if above != nil, PageMover.isEmpty(dir) { try files.removeItem(atPath: dir) }
+        if above != nil, PageMover.isEmpty(dir) { try Coordinated.remove(dir) }
         return DeleteRecord(entry: entry, parent: parent)
     }
 
@@ -529,7 +529,7 @@ enum Library {
         let links = targets(of: noteFiles(root).filter { $0.hasPrefix(folder + "/") }, root: root)
         let entry = try box(Info(title: name, isFolder: true, original: below(root, folder), parent: nil, date: now,
                                  links: links), root: root)
-        try files.moveItem(atPath: folder, toPath: "\(bin(root))/\(entry.id)/\(name)")
+        try Coordinated.move(folder, to: "\(bin(root))/\(entry.id)/\(name)")
         return DeleteRecord(entry: entry, parent: nil)
     }
 
@@ -571,14 +571,14 @@ enum Library {
         }
         // A daily note is only that under its own date.
         if dir == root + "/Daily", files.fileExists(atPath: "\(dir)/\(name)\(ending)") { throw LibraryError.dayTaken }
-        try files.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        try Coordinated.makeDirectory(dir, intermediate: true)
         let newName = free(name, in: dir)
         let move = Relocation(from: originalBase, to: "\(dir)/\(newName)")
         // Something else may have taken the old place since.
         let taken = files.fileExists(atPath: originalBase + ending)
 
         if entry.isFolder {
-            try files.moveItem(atPath: "\(holder)/\(name)", toPath: move.to)
+            try Coordinated.move("\(holder)/\(name)", to: move.to)
         } else {
             try PageMover.relocate(Relocation(from: "\(holder)/\(name)", to: move.to))
         }
@@ -609,7 +609,7 @@ enum Library {
                 try write(PageMover.addingCard(card, to: text, folder: folder), to: above)
             }
         }
-        try files.removeItem(atPath: holder)
+        try Coordinated.remove(holder)
         // Anything deleted from inside it earlier goes where it went.
         if move.from != move.to { try follow(move, root: root, until: entry.date) }
         return move.to + ending
@@ -631,5 +631,39 @@ enum Library {
     /// Hands an item to the Mac's Trash.
     static func discard(_ entry: Deleted, root: String) throws {
         try files.trashItem(at: URL(fileURLWithPath: bin(root) + "/" + entry.id), resultingItemURL: nil)
+    }
+}
+
+/// File changes that tell iCloud (and so the other devices) about themselves.
+/// A move or removal made without a coordinator can go unnoticed on iPhone and
+/// iPad, so the change stays on that one device.
+enum Coordinated {
+    static func move(_ from: String, to: String) throws {
+        var failure: Error?, blocked: NSError?
+        NSFileCoordinator().coordinate(writingItemAt: URL(fileURLWithPath: from), options: .forMoving,
+                                       writingItemAt: URL(fileURLWithPath: to), options: .forReplacing,
+                                       error: &blocked) { source, target in
+            do { try FileManager.default.moveItem(at: source, to: target) } catch { failure = error }
+        }
+        if let failure { throw failure }
+        if let blocked { throw blocked }
+    }
+
+    static func remove(_ path: String) throws {
+        var failure: Error?, blocked: NSError?
+        NSFileCoordinator().coordinate(writingItemAt: URL(fileURLWithPath: path), options: .forDeleting, error: &blocked) { target in
+            do { try FileManager.default.removeItem(at: target) } catch { failure = error }
+        }
+        if let failure { throw failure }
+        if let blocked { throw blocked }
+    }
+
+    static func makeDirectory(_ path: String, intermediate: Bool) throws {
+        var failure: Error?, blocked: NSError?
+        NSFileCoordinator().coordinate(writingItemAt: URL(fileURLWithPath: path), options: [], error: &blocked) { target in
+            do { try FileManager.default.createDirectory(at: target, withIntermediateDirectories: intermediate) } catch { failure = error }
+        }
+        if let failure { throw failure }
+        if let blocked { throw blocked }
     }
 }

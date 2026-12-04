@@ -12,7 +12,7 @@ struct FolderView: View {
     var body: some View {
         SteadyScroll { _ in
             VStack(alignment: .leading, spacing: 0) {
-                TitleRow(title: folder.name, palette: palette) {} trailing: {
+                TitleRow(title: folder.path == store.root ? "Notes" : folder.name, palette: palette) {} trailing: {
                     SortControl(folder: folder.path, palette: palette, named: false)
                 }
                 .padding(.bottom, 12)
