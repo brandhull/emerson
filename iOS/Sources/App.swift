@@ -100,20 +100,23 @@ struct Root: View {
         }
     }
 
-    /// Files what other apps' share sheets left, as notes in the Inbox.
+    /// Files what other apps' share sheets left: as notes in the Inbox, or
+    /// where each one was sent. Also tells the share sheet what it may offer.
     private func fileCaptures() {
         Task { @MainActor in
+            guard let store = try? await Quick.store() else { return }
+            Quick.publishDestinations(store)
             var made = 0
             for (dir, item) in Captures.waiting() {
                 let pictures = item.pictures.compactMap { try? Data(contentsOf: dir.appendingPathComponent($0)) }
                 do {
-                    try await Quick.addNote(title: item.title, text: item.text, link: item.url.flatMap(URL.init(string:)),
-                                            pictures: pictures, folder: nil)
+                    try await Quick.file(item, pictures: pictures)
                     try? FileManager.default.removeItem(at: dir)
                     made += 1
                 } catch { break }
             }
-            if made > 0 { nav.say(made == 1 ? "Added a note to the Inbox" : "Added \(made) notes to the Inbox") }
+            if made > 0 { nav.say(made == 1 ? "Added to Emerson" : "Added \(made) captures to Emerson") }
+            Quick.publishDestinations(store)
         }
     }
 }

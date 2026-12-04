@@ -82,7 +82,8 @@ them on the go.
 - **Links into the app.** An `emerson://` URL scheme and Shortcuts actions let other apps
   and automations open notes, add a task or capture a note (see "Links and automation").
 - **Share sheet** (iPhone and iPad). Share text, a web page or pictures from any app to
-  Emerson and they arrive as a note in the Inbox.
+  Emerson and choose where they go: the Inbox, today's note, a folder, or one of your
+  recent notes. They are filed the next time you open the app.
 - **Sharing.** The system share sheet (text, markdown, PDF) and Add to Calendar.
 - Four color themes with editable colors, light and dark, System or Serif text.
 

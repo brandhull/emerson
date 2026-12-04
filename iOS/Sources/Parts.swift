@@ -112,26 +112,69 @@ struct NoteRow: View {
     /// A date ahead of the first words, where a list is sorted or searched.
     var date: String?
     var context: String?
+    @State private var slide: CGFloat = 0
+    @State private var asking = false
 
     var body: some View {
         let preview = page.locked ? "Locked" : NoteStore.plain(page.body)
-        Button { nav.open(.note(page.path)) } label: {
-            HStack(spacing: 14) {
-                PageIcon()
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title ?? page.title).font(Typo.body).foregroundStyle(look.palette.text)
-                        .lineLimit(2)
-                    Text([date, context, preview.isEmpty ? "Empty note" : preview].compactMap { $0 }
-                        .joined(separator: " · "))
-                        .font(Typo.subheadline).foregroundStyle(look.palette.secondary).lineLimit(1)
-                }
-                Spacer(minLength: 0)
+        let reveal: CGFloat = 88
+        ZStack(alignment: .trailing) {
+            // Swiping the row left shows this; it asks before anything is deleted.
+            Button(role: .destructive) { asking = true } label: {
+                Text("Delete").font(Typo.subheadline.weight(.semibold)).foregroundStyle(.white)
+                    .frame(width: reveal).frame(maxHeight: .infinity)
+                    .background(Color.red, in: RoundedRectangle(cornerRadius: 10))
             }
-            .padding(.vertical, 10)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .opacity(slide < -8 ? 1 : 0)
+            .accessibilityHidden(slide == 0)
+            Button {
+                if slide != 0 { withAnimation(.snappy) { slide = 0 } } else { nav.open(.note(page.path)) }
+            } label: {
+                HStack(spacing: 14) {
+                    PageIcon()
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(title ?? page.title).font(Typo.body).foregroundStyle(look.palette.text)
+                            .lineLimit(2)
+                        Text([date, context, preview.isEmpty ? "Empty note" : preview].compactMap { $0 }
+                            .joined(separator: " · "))
+                            .font(Typo.subheadline).foregroundStyle(look.palette.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, 10)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .background(look.palette.background)
+            .offset(x: slide)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 24, coordinateSpace: .local)
+                    .onChanged { drag in
+                        guard abs(drag.translation.width) > abs(drag.translation.height) * 1.5 else { return }
+                        let start: CGFloat = slide <= -reveal ? -reveal : 0
+                        slide = min(0, max(-reveal - 20, start + drag.translation.width))
+                    }
+                    .onEnded { drag in
+                        guard abs(drag.translation.width) > abs(drag.translation.height) * 1.5 else { return }
+                        withAnimation(.snappy) { slide = slide < -reveal / 2 ? -reveal : 0 }
+                    }
+            )
         }
-        .buttonStyle(.plain)
+        .clipped()
         .contextMenu { NoteMenu(path: page.path) }
+        .confirmationDialog("Delete “\(page.title)”?", isPresented: $asking, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) {
+                let title = page.title, path = page.path
+                nav.attempt {
+                    let record = try store.delete(path)
+                    nav.say("Deleted “\(title)”") { nav.attempt { _ = try store.undoDelete(record) } }
+                }
+            }
+            Button("Cancel", role: .cancel) { withAnimation(.snappy) { slide = 0 } }
+        } message: {
+            Text("It goes to Recently Deleted, where you can bring it back. Any sub-notes go with it.")
+        }
     }
 
     /// The day a list sorted this way goes by.

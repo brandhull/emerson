@@ -7,6 +7,7 @@ struct DeletedSheet: View {
     @EnvironmentObject var nav: Nav
     @Environment(\.dismiss) private var dismiss
     @State private var asking: Deleted?
+    @State private var askingAll = false
 
     var body: some View {
         SheetFrame(title: "Recently Deleted", confirm: nil) {
@@ -27,7 +28,7 @@ struct DeletedSheet: View {
                     Button("Restore") { restore(entry) }.tint(look.palette.accent)
                 }
                 .swipeActions(edge: .trailing) {
-                    Button("Delete", role: .destructive) { asking = entry }
+                    Button("Delete", role: .destructive) { asking = entry }.tint(.red)
                 }
                 .contextMenu {
                     Button("Restore", systemImage: "arrow.uturn.backward") { restore(entry) }
@@ -35,13 +36,30 @@ struct DeletedSheet: View {
                 }
             }
             if !store.deleted.isEmpty {
-                Section { } footer: { Text("Swipe a row right to restore it, or left to delete it for good.") }
+                Section {
+                    Button("Delete All…", role: .destructive) { askingAll = true }
+                        .frame(maxWidth: .infinity, alignment: .center)
+                } footer: { Text("Swipe a row right to restore it, or left to delete it for good.") }
             }
         }
         .confirmationDialog("Delete it for good?", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
                             titleVisibility: .visible, presenting: asking) { entry in
             Button("Delete “\(entry.title)” Permanently", role: .destructive) { forget(entry) }
         } message: { _ in Text("This can't be undone.") }
+        .confirmationDialog("Delete everything here for good?", isPresented: $askingAll, titleVisibility: .visible) {
+            Button("Delete All \(store.deleted.count) Permanently", role: .destructive) { forgetAll() }
+        } message: { Text("This can't be undone.") }
+    }
+
+    private func forgetAll() {
+        let all = store.deleted
+        nav.attempt {
+            for entry in all {
+                try FileManager.default.removeItem(atPath: Library.bin(store.root) + "/" + entry.id)
+            }
+            store.reload()
+        }
+        dismiss()
     }
 
     private func restore(_ entry: Deleted) {

@@ -58,6 +58,44 @@ enum Quick {
     }
 }
 
+extension Quick {
+    /// Puts a share-sheet capture where it was sent.
+    @MainActor
+    static func file(_ item: Captures.Item, pictures: [Data]) async throws {
+        let link = item.url.flatMap(URL.init(string:))
+        let kind = item.destination ?? "inbox"
+        if kind == "today" || kind.hasPrefix("note:") {
+            let store = try await store()
+            let path: String
+            if kind == "today" { path = try store.makeDailyNote(Day.today) }
+            else if let page = store.page(withID: String(kind.dropFirst(5))) { path = page.path }
+            else { _ = try await addNote(title: item.title, text: item.text, link: link, pictures: pictures, folder: nil); return }
+            var lines = [item.title, item.text].compactMap { $0 }.filter { !$0.isEmpty }
+            if let link { lines.append("[\(link.absoluteString)](\(link.absoluteString))") }
+            if !lines.isEmpty { try store.append(lines, to: path) }
+            for (i, data) in pictures.enumerated() {
+                let kept = try Attachments.keep(data, named: "Picture \(Day.today) \(i + 1).jpg", for: path)
+                try store.append(["![Picture](\(kept))"], to: path)
+            }
+            return
+        }
+        let folder = kind.hasPrefix("folder:") ? String(kind.dropFirst(7)) : nil
+        _ = try await addNote(title: item.title, text: item.text, link: link, pictures: pictures, folder: folder)
+    }
+
+    /// Writes the folders and recent notes the share sheet can offer.
+    @MainActor
+    static func publishDestinations(_ store: NoteStore) {
+        let folders = store.noteFolders.map { Captures.Index.Place(name: $0.name, key: "folder:" + $0.path) }
+        let notes = store.pages.values
+            .filter { $0.noteID != nil && !$0.locked && !$0.unreadable && $0.folders.first != "Templates"
+                      && $0.folders.first != "Daily" && $0.folders.first != "Recently Deleted" }
+            .sorted { $0.modified > $1.modified }.prefix(30)
+            .map { Captures.Index.Place(name: $0.title, key: "note:" + $0.noteID!) }
+        Captures.publish(Captures.Index(folders: folders, notes: Array(notes)))
+    }
+}
+
 struct AddTaskIntent: AppIntent {
     static let title: LocalizedStringResource = "Add Task"
     static let description = IntentDescription("Adds a task to Emerson, in today's note or due on a day.")

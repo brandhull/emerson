@@ -55,7 +55,7 @@ a personal project, so treat "next" as my intentions, not promises.
 - Public links: the page maker, password lock and AWS template are built; nothing has been deployed or tried, and there is no timeline.
 - Wide pages, chosen per note (the layout is built so this stays possible).
 - Links to individual blocks (the importer records the original targets).
-- Add to Calendar, keyboard shortcuts and rich sharing on iPhone and iPad; choosing a folder or note in the share sheet.
+- Add to Calendar, keyboard shortcuts and rich sharing on iPhone and iPad.
 - Replacing the hidden-glyph editor tricks if a system update breaks them.
 
 ## Not planned

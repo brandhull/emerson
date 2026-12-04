@@ -11,6 +11,38 @@ enum Captures {
         var text: String?
         var url: String?
         var pictures: [String]
+        /// Where it goes: "inbox" (or none), "today", "folder:<path>" or "note:<id>".
+        var destination: String?
+    }
+
+    /// Where a capture can be sent, written by the app for the share sheet
+    /// to offer (the extension can't read the notes folder itself).
+    struct Index: Codable {
+        struct Place: Codable, Hashable { var name: String; var key: String }
+        var folders: [Place]
+        var notes: [Place]
+    }
+
+    static var indexFile: URL? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)?
+            .appendingPathComponent("destinations.json")
+    }
+
+    static func publish(_ index: Index) {
+        guard let file = indexFile, let data = try? JSONEncoder().encode(index) else { return }
+        try? data.write(to: file, options: .atomic)
+    }
+
+    static func index() -> Index {
+        guard let file = indexFile, let data = try? Data(contentsOf: file),
+              let found = try? JSONDecoder().decode(Index.self, from: data) else { return Index(folders: [], notes: []) }
+        return found
+    }
+
+    /// The choice made last time, kept for next time.
+    static var lastDestination: String {
+        get { UserDefaults(suiteName: group)?.string(forKey: "lastDestination") ?? "inbox" }
+        set { UserDefaults(suiteName: group)?.set(newValue, forKey: "lastDestination") }
     }
 
     static var folder: URL? {
@@ -20,7 +52,7 @@ enum Captures {
 
     /// Leaves one capture for the app. Returns false if nothing could be kept.
     @discardableResult
-    static func leave(title: String?, text: String?, url: URL?, pictures: [Data]) -> Bool {
+    static func leave(title: String?, text: String?, url: URL?, pictures: [Data], destination: String? = nil) -> Bool {
         guard let folder else { return false }
         let mine = folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
         do {
@@ -31,7 +63,7 @@ enum Captures {
                 try data.write(to: mine.appendingPathComponent(name))
                 names.append(name)
             }
-            let item = Item(title: title, text: text, url: url?.absoluteString, pictures: names)
+            let item = Item(title: title, text: text, url: url?.absoluteString, pictures: names, destination: destination)
             try JSONEncoder().encode(item).write(to: mine.appendingPathComponent("capture.json"))
             return true
         } catch { return false }
