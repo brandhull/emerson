@@ -60,6 +60,7 @@ enum Sheet: Identifiable {
     case jump
     case due(path: String, index: Int, text: String)
     case editTask(path: String, index: Int, text: String)
+    case moveTask(path: String, index: Int, text: String)
     case settings
     case lock(String)
     case unlock(String)
@@ -81,6 +82,7 @@ enum Sheet: Identifiable {
         case .jump: "jump"
         case .due(let p, let i, _): "due \(p) \(i)"
         case .editTask(let p, let i, _): "editTask \(p) \(i)"
+        case .moveTask(let p, let i, _): "moveTask \(p) \(i)"
         case .settings: "settings"
         case .newFolder(let p): "newFolder " + p
         case .renameFolder(let p): "renameFolder " + p

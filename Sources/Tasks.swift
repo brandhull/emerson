@@ -103,16 +103,33 @@ enum TaskLines {
         let words = text.replacingOccurrences(of: "<!--", with: "").replacingOccurrences(of: "-->", with: "")
             .components(separatedBy: .newlines).joined(separator: " ").trimmingCharacters(in: .whitespaces)
         guard !words.isEmpty else { return }
-        let task = "- [ ] \(words)" + (due.map { " <!-- due: \($0) -->" } ?? "")
+        insertTask(["- [ ] \(words)" + (due.map { " <!-- due: \($0) -->" } ?? "")], into: &lines)
+    }
+
+    /// Puts a task's lines after the last task, ahead of the Completed section.
+    static func insertTask(_ task: [String], into lines: inout [String]) {
         let code = codeLines(lines)
         let end = completedSection(lines, code: code)?.lowerBound ?? lines.count
         if let last = (bodyStart(lines)..<end).last(where: { !isBlank(lines[$0]) }),
            !code.contains(last), checkbox(lines[last]) != nil {
-            lines.insert(task, at: last + 1)
+            lines.insert(contentsOf: task, at: last + 1)
         } else {
-            insertAsParagraph([task], at: end, in: &lines)
+            insertAsParagraph(task, at: end, in: &lines)
         }
     }
+
+    /// An open task as it stands, with the lines under it, ready to go in
+    /// another note. Nil if there is no such open task.
+    static func carry(_ lines: [String], index: Int, text: String) -> (lines: [String], range: Range<Int>)? {
+        guard let now = find(lines, index: index, text: text) else { return nil }
+        let entry = entries(lines)[now]
+        guard !entry.done, !entry.inCompleted else { return nil }
+        let range = block(lines, at: entry.line)
+        return (lines[range].map { outdent($0, by: entry.indent) }, range)
+    }
+
+    /// Takes a task's lines out, leaving no double gap.
+    static func take(_ range: Range<Int>, from lines: inout [String]) { remove(range, from: &lines) }
 
     /// Opens every finished task, as in a note just made from a template. Any
     /// under Completed go back where they came from.

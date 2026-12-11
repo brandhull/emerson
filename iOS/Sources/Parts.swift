@@ -344,6 +344,7 @@ struct TaskRow: View {
         .contentShape(Rectangle())
         .contextMenu {
             if !done { Button("Edit Task…", systemImage: "pencil") { nav.sheet = .editTask(path: path, index: index, text: text) } }
+            if !done { Button("Move to…", systemImage: "folder") { nav.sheet = .moveTask(path: path, index: index, text: text) } }
             Button("Due Today") { set(Day.today) }
             Button("Due Tomorrow") { set(Day.adding(1, to: Day.today)) }
             Button("Due Next Week") { set(Day.nextMonday(after: Day.today)) }

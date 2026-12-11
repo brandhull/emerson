@@ -789,6 +789,22 @@ final class NoteStore: ObservableObject {
         }
     }
 
+    /// Moves an open task, with anything under it and its due date, into another
+    /// note. It is added there first, so a failure leaves a copy, not a loss.
+    @discardableResult
+    func moveTask(_ path: String, index: Int, text: String, to destination: String) throws -> Change {
+        guard destination != path, let target = pages[destination], !target.locked || target.open else { return Change() }
+        guard let source = Change.read(path),
+              let carried = TaskLines.carry(source.components(separatedBy: "\n"), index: index, text: text)
+        else { throw SafetyError.taskChanged }
+        let arrived = try rewrite(destination) { TaskLines.insertTask(carried.lines, into: &$0) }
+        let left = try rewrite(path) { lines in
+            guard let again = TaskLines.carry(lines, index: index, text: text) else { throw SafetyError.taskChanged }
+            TaskLines.take(again.range, from: &lines)
+        }
+        return Change(words: arrived.words + left.words, files: [])
+    }
+
     /// Moves the sub-note row for `row` (a note's path) above the row for
     /// `other`, or below it.
     @discardableResult

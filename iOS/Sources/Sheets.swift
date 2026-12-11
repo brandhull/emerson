@@ -14,6 +14,7 @@ struct SheetContent: View {
         case .changeDate(let path): ChangeDateSheet(path: path)
         case .due(let path, let index, let text): DueSheet(path: path, index: index, text: text)
         case .editTask(let path, let index, let text): EditTaskSheet(path: path, index: index, text: text)
+        case .moveTask(let path, let index, let text): MoveTaskSheet(path: path, index: index, text: text)
         case .settings: SettingsSheet()
         case .newFolder(let parent): NewFolderSheet(parent: parent)
         case .renameFolder(let path): RenameFolderSheet(path: path)
@@ -365,6 +366,55 @@ struct EditTaskSheet: View {
     private func save() {
         nav.attempt { _ = try store.setTaskText(path, index: index, text: text, to: words) }
         dismiss()
+    }
+}
+
+/// Chooses the note a task goes to: a folder's Tasks note, a recent note, or
+/// any note found by name.
+struct MoveTaskSheet: View {
+    @EnvironmentObject var store: NoteStore
+    @EnvironmentObject var look: Look
+    @EnvironmentObject var nav: Nav
+    @Environment(\.dismiss) private var dismiss
+    let path: String
+    let index: Int
+    let text: String
+    @State private var query = ""
+    @FocusState private var typing: Bool
+
+    var body: some View {
+        let searching = !SearchIndex.words(query).isEmpty
+        let found = searching ? store.index.search(query, limit: 30).hits.compactMap { store.pages[$0.path] } : []
+        let tasksNotes = store.pages.values.filter { store.isTasksDocument($0) }.sorted { $0.title < $1.title }
+        SheetFrame(title: "Move Task to…", confirm: nil) {
+            Section { TextField("Find a note", text: $query).focused($typing) }
+            if searching {
+                Section { choices(found) }
+            } else {
+                if !tasksNotes.isEmpty { Section("Folder task notes") { choices(tasksNotes) } }
+                Section("Recent") { choices(store.recentPages) }
+            }
+        }
+    }
+
+    @ViewBuilder private func choices(_ pages: [Page]) -> some View {
+        ForEach(pages.filter { $0.path != self.path && !store.isTemplate($0.path) && !$0.locked }) { page in
+            Button { move(to: page) } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(page.title).foregroundStyle(look.palette.text)
+                    Text(store.context(of: page)).font(Typo.footnote).foregroundStyle(look.palette.secondary)
+                }
+            }
+        }
+    }
+
+    private func move(to page: Page) {
+        var change: Change?
+        guard nav.attempt({ change = try store.moveTask(path, index: index, text: text, to: page.path) }) else { return }
+        dismiss()
+        if let change, !change.isEmpty {
+            nav.say("Moved to “\(page.title)”") { nav.attempt { _ = try store.takeBack(change) } }
+        }
     }
 }
 

@@ -101,6 +101,19 @@ expect(TaskLines.entries(split(moved)).last!.origin == "Tasks", "origin survives
 expect(flip(s, "two") == dated, "due round trip: \(flip(s, "two").debugDescription)")
 
 func added(_ s: String, _ text: String, _ day: String?) -> String { var l = split(s); TaskLines.add(&l, text: text, due: day); return l.joined(separator: "\n") }
+
+// Moving a task into another note keeps its date and the lines under it.
+do {
+    var from = split("# A\n\n- [ ] first\n- [ ] move me <!-- due: 2026-12-12 -->\n  more words\n  - [ ] sub task\n- [ ] last")
+    var to = split("# B\n\n- [ ] there\n\n#### Completed\n- [x] old <!-- from: B -->")
+    if let carried = TaskLines.carry(from, index: 1, text: "move me") {
+        TaskLines.insertTask(carried.lines, into: &to)
+        TaskLines.take(carried.range, from: &from)
+        expect(from.joined(separator: "\n") == "# A\n\n- [ ] first\n- [ ] last", "task leaves its note: \(from)")
+        expect(to.joined(separator: "\n") == "# B\n\n- [ ] there\n- [ ] move me <!-- due: 2026-12-12 -->\n  more words\n  - [ ] sub task\n\n#### Completed\n- [x] old <!-- from: B -->", "task joins the other: \(to)")
+    } else { expect(false, "carry finds the task") }
+    expect(TaskLines.carry(split("- [x] done"), index: 0, text: "done") == nil, "a finished task isn't carried")
+}
 let blank = "---\nid: 1\n---\n\n"
 let first = added(blank, "call", "2026-11-30")
 expect(first == "---\nid: 1\n---\n\n- [ ] call <!-- due: 2026-11-30 -->\n", "add to empty: \(first.debugDescription)")
