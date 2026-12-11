@@ -166,6 +166,36 @@ Due dates are hidden comments after a task. Finished tasks sit under a
 `#### Completed` heading with a `<!-- from: … -->` note so they can go back.
 Pictures and attachments live in a `_files` folder beside their note.
 
+## Markdown Emerson understands
+
+You never have to type markdown: the `/` menu, the formatting menu on selected text
+and shortcuts such as ⌘B write it for you. If you do type it, paste it or edit notes
+in another app, this is what Emerson reads. Anything else stays in the file and is
+shown as ordinary text.
+
+| Write | You get |
+|---|---|
+| `#` to `####` and a space | Headings, four levels |
+| A blank line | A new paragraph (Shift-Return is a line break inside one) |
+| `**bold**` or `__bold__`, `*italic*` or `_italic_`, `~~strike~~`, `` `code` `` | Inline styles |
+| Three backticks on a line of their own, and again after the code | A code block |
+| `- ` or `* `, `1. ` or `1) `, `+ ` | Bulleted, numbered and toggle-style list items (indent two spaces or a tab, up to five levels) |
+| `> ` | A quote |
+| `> [!note]`, then more lines starting `> ` | A callout |
+| `***`, `---` or `___` alone on a line | A divider |
+| `- [ ] Task` and `- [x] Task` | An open and a finished task |
+| `<!-- due: 2026-12-05 -->` at the end of a task | Its due date (one per task) |
+| `[text](https://…)` | A web link |
+| `[Title](Folder/Note.md)` | A link to another note; alone on a line inside the note's own folder, a sub-note row |
+| `![description](_files/photo.png)` or `![description](https://…)` alone on a line | A picture |
+| `[name](Note/_files/report.pdf)` alone on a line | A file row |
+| A YouTube address alone on a line | A video player (`t=` sets the start time) |
+
+Pictures, files, videos and sub-note rows must be alone on their line. A task inside a
+callout is only words, since its box can't be checked. Tables, footnotes and raw HTML
+(other than the two hidden comments above) are not supported, and Craft's block colors
+and collections have no equivalent.
+
 ## Building it
 
 Requires macOS 14 or later and Xcode's command line tools. No other dependencies.

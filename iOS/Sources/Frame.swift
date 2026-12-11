@@ -30,16 +30,29 @@ struct RouteScreen: View {
         .toolbarBackground(look.palette.background, for: .navigationBar)
         .toolbar {
             // A wide window has no bottom bar, so its two buttons live up here.
-            if nav.wide {
+            // (A note's own toolbar draws them, after its Edit button.)
+            if nav.wide, !route.isNote {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button("Capture", systemImage: "square.and.pencil") { nav.sheet = .capture }
                     Button("New Note", systemImage: "plus") { nav.sheet = .newNote(folder: nil, template: nil) }
-                    Button("New Folder", systemImage: "folder.badge.plus") {
-                        if case .folder(let here) = nav.current { nav.sheet = .newFolder(in: here) }
-                        else { nav.sheet = .newFolder(in: store.root) }
-                    }
+                    NewFolderButton()
                 }
             }
+        }
+    }
+}
+
+extension Route {
+    var isNote: Bool { if case .note = self { return true } else { return false } }
+}
+
+struct NewFolderButton: View {
+    @EnvironmentObject var store: NoteStore
+    @EnvironmentObject var nav: Nav
+    var body: some View {
+        Button("New Folder", systemImage: "folder.badge.plus") {
+            if case .folder(let here) = nav.current { nav.sheet = .newFolder(in: here) }
+            else { nav.sheet = .newFolder(in: store.root) }
         }
     }
 }

@@ -1,6 +1,7 @@
 import AppKit
 import WebKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// A page being edited: its title, then its markdown, shown formatted as it is
 /// typed. Marks such as "## " appear, faint, only on the line with the cursor.
@@ -10,34 +11,31 @@ struct EditorPane: View {
     let page: Page
     let palette: Palette
     @AppStorage(NoteFont.defaultKey) private var defaultFont = NoteFont.system.rawValue
+    @AppStorage(Page.defaultWideKey) private var defaultWide = false
     @AppStorage(Writing.smartQuotes) private var smartQuotes = true
     @AppStorage(Writing.spelling) private var spelling = true
     @AppStorage(Writing.correction) private var correction = Writing.systemCorrects
     @StateObject private var find = FindModel()
 
     var body: some View {
-        GeometryReader { space in
-            // With room beside the text, the buttons follow the cursor. In a
-            // narrow window they stay by the title, clear of the words.
-            let follows = space.size.width >= EditorTools.narrowest
+        GeometryReader { _ in
             VStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 12) {
                     TitleRow(title: Day.shownTitle(page.title), palette: palette, rename: { window.showRename(page.path) }) {} trailing: {
-                        if !follows { EditorTools(path: page.path, palette: palette, window: window) }
                     }
                     Rectangle().fill(palette.divider.opacity(0.4)).frame(height: 1)
                 }
-                .frame(maxWidth: TitlePlace.column)
+                .frame(maxWidth: TitlePlace.column(wide: page.wide))
                 .padding(.horizontal, TitlePlace.margin).padding(.top, TitlePlace.top)
                 .frame(maxWidth: .infinity)
                 .fontDesign(page.shownFont.design)
                 if find.open {
                     FindBar(model: find, palette: palette)
-                        .frame(maxWidth: 690, alignment: .trailing)
+                        .frame(maxWidth: TitlePlace.column(wide: page.wide), alignment: .trailing)
                         .padding(.horizontal, 40).padding(.top, 10).padding(.bottom, 10)
                         .frame(maxWidth: .infinity)
                 }
-                MarkdownEditor(path: page.path, source: page.body, palette: palette, follows: follows,
+                MarkdownEditor(path: page.path, source: page.body, palette: palette,
                                writing: .init(smartQuotes: smartQuotes, spelling: spelling, correction: correction),
                                find: find, store: store, window: window)
                 // A Tasks note gathers its folder's open tasks; they show here
@@ -88,27 +86,6 @@ private struct GatheredBar: View {
     }
 }
 
-/// New Sub-page and Done, side by side or one above the other.
-struct EditorTools: View {
-    let path: String
-    let palette: Palette
-    weak var window: WindowModel?
-    var stacked = false
-
-    /// The narrowest editor with room beside the text for them, stacked.
-    static let narrowest: CGFloat = 950
-
-    var body: some View {
-        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-            : AnyLayout(HStackLayout(spacing: 10))
-        layout {
-            PillButton(title: "New Sub-note", palette: palette) { window?.showNewSubPage(path) }
-            PillButton(title: "Done", symbol: "checkmark", palette: palette) { window?.editing = false }
-        }
-        .fixedSize()
-    }
-}
-
 /// Holds the buttons over the text, with the ordinary pointer.
 private final class ArrowHost<Content: View>: NSHostingView<Content> {
     override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
@@ -118,7 +95,6 @@ private struct MarkdownEditor: NSViewRepresentable {
     let path: String
     let source: String
     let palette: Palette
-    let follows: Bool       // whether the buttons go beside the cursor
     let writing: EditorController.Choices
     let find: FindModel
     let store: NoteStore
@@ -129,14 +105,12 @@ private struct MarkdownEditor: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let view = context.coordinator.makeView(source: source, palette: palette)
         context.coordinator.find = find
-        context.coordinator.follows = follows
         context.coordinator.choices = writing
         return view
     }
 
     func updateNSView(_ view: NSScrollView, context: Context) {
         context.coordinator.update(source: source, palette: palette)
-        context.coordinator.follows = follows
         context.coordinator.choices = writing
     }
 
@@ -154,6 +128,7 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSLa
     private var textView: MarkdownTextView!
     private let layout = DecoratedLayoutManager()
     private var palette: Palette!
+    private var began = ""              // the note as it was when editing started
     private var saved = ""              // what the file says, as far as we know
     private(set) var lines: [Markup.Line] = []
     private(set) var active: Int?       // the line showing its marks
@@ -168,7 +143,6 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSLa
     var choices = Choices() { didSet { if choices != oldValue { applyChoices() } } }
     private var scrolling: NSObjectProtocol?
     private var carrier: ScrollCarrier?
-    private var tools: ArrowHost<EditorTools>?
     private var menu: MenuState?
     private var menuView: ArrowHost<CursorMenu>?
     private var dismissed: Int?     // where a menu was closed with Escape
@@ -178,7 +152,6 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSLa
     private var barX: CGFloat?      // where the menu came up, across
     private var applying = false    // a change is part way through
     private var barDismissed: NSRange?  // a selection whose menu Escape closed
-    var follows = false { didSet { placeToolsSoon() } }
     weak var find: FindModel? { didSet { find?.editor = self } }
     private var found: [NSRange] = []   // where the words being looked for are
 
@@ -234,6 +207,7 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSLa
         textView.setAccessibilityLabel("Note text")
         textView.string = padded(source)
         saved = source
+        began = source
 
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
@@ -252,7 +226,6 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSLa
         scrolling = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification,
                                                            object: scroll.contentView, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.placeTools()
                 self?.showMenu()
                 self?.updateBar()
             }
@@ -274,19 +247,37 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSLa
             let at = textView.selectedRange().location
             saved = source
             textView.string = padded(source)
-            textView.undoManager?.removeAllActions()
+            forgetUndo()
             textView.setSelectedRange(NSRange(location: min(at, (source as NSString).length), length: 0))
             restyle()
         } else if restyles {
             restyle()
         }
+        // The wide layout may have been switched on or off.
+        textView.setFrameSize(textView.frame.size)
     }
+
+    /// The window's Undo list is shared with the text view, which leaves steps
+    /// naming itself there. Once it is gone, Undo would send them to a freed view.
+    private func forgetUndo() {
+        guard let textView else { return }
+        let lists = [textView.undoManager, window?.undoManager].compactMap { $0 }
+        for list in lists {
+            list.removeAllActions(withTarget: textView)
+            if let storage = textView.textStorage { list.removeAllActions(withTarget: storage) }
+            if let layout = textView.textLayoutManager { list.removeAllActions(withTarget: layout) }
+        }
+    }
+
+    /// Whether this note is set to the wide column.
+    var isWide: Bool { store.pages[path]?.wide ?? false }
 
     func close() {
         stopPlayers()
         timer?.invalidate()
         if let quitting { NotificationCenter.default.removeObserver(quitting) }
         if let scrolling { NotificationCenter.default.removeObserver(scrolling) }
+        forgetUndo()
         // Saving tells the views to redraw, so wait until this one is gone.
         DispatchQueue.main.async { [self] in
             save()
@@ -305,6 +296,14 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSLa
 
     private static func trimmed(_ s: String) -> String { s.trimmingCharacters(in: .newlines) }
 
+    func cancelEditing() {
+        timer?.invalidate()
+        textView.string = padded(began)
+        forgetUndo()
+        save()
+        window?.editing = false
+    }
+
     func save() {
         timer?.invalidate()
         let words = textView.string
@@ -321,6 +320,7 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSLa
                 if let disk = store.pages[path]?.body {
                     saved = disk
                     textView.string = padded(disk)
+                    forgetUndo()
                     restyle()
                 }
             }
@@ -448,7 +448,7 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSLa
     /// Keeps dropped files with the page, ahead of the line they landed on.
     func drop(_ files: [URL], at character: Int, linking: Bool) {
         save()
-        window?.attach(files, to: path, linking: linking, at: spot(from: character))
+        window?.dropMedia(files, to: path, option: linking, at: spot(from: character))
     }
 
     /// The line a file goes ahead of, counted as the saved page will read. Nil
@@ -486,6 +486,76 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSLa
 
     /// Shows a picture larger.
     func enlarge(_ picture: Media.Picture) { window?.preview = Pictures.local(picture) }
+
+    // MARK: Right-click menu
+
+    /// Puts a link to the block holding `location` on the clipboard, giving the
+    /// block a hidden mark in the text being edited if it has none.
+    func copyBlockLink(at location: Int) {
+        guard let noteID = store.pages[path]?.noteID else {
+            window?.notice = Notice(text: "This note has no ID yet, so it can't be linked to.")
+            return
+        }
+        guard let at = lines.firstIndex(where: { location <= NSMaxRange($0.range) }) else { return }
+        var words = textView.string.components(separatedBy: "\n")
+        guard words.count == lines.count else { return }
+        let start = BlockLinks.start(of: at, in: words)
+        let before = words
+        guard let block = BlockLinks.ensureID(in: &words, at: start) else {
+            window?.notice = Notice(text: "That can't be linked to. Try the line above or below it.")
+            return
+        }
+        if words != before, let i = words.indices.first(where: { words[$0] != before[$0] }) {
+            // The mark goes on the end of the block's last line, as typed text,
+            // so the file and what is on screen stay the same.
+            let added = String(words[i].dropFirst(before[i].count))
+            let end = NSMaxRange(lines[i].range)
+            let cursor = textView.selectedRange()
+            let length = (added as NSString).length
+            let place = cursor.location > end ? cursor.location + length : cursor.location
+            apply(Typing.Edit(range: NSRange(location: end, length: 0), text: added,
+                              selection: NSRange(location: place, length: cursor.length)))
+            save()
+        }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        // Labelled with the words selected, or else the block's own opening words.
+        let selected = textView.selectedRange()
+        let chosen = selected.length > 0 && location >= selected.location && location <= NSMaxRange(selected)
+        let source = chosen ? (textView.string as NSString).substring(with: selected)
+            : words[start...BlockLinks.lastLine(of: start, in: words)].joined(separator: "\n")
+        let label = BlockLinks.label(from: source)
+        pasteboard.setString(BlockLinks.link(noteID: noteID, title: label.isEmpty ? (store.pages[path]?.title ?? "") : label, block: block), forType: .string)
+        window?.notice = Notice(text: "Link copied. Paste it into any note.")
+    }
+
+    /// The text menu with Copy Link to Block above it and the note's own menu below.
+    func menu(adding to: NSMenu, at location: Int) -> NSMenu {
+        let menu = to
+        let link = ActionItem("Copy Link to Block") { [weak self] in self?.copyBlockLink(at: location) }
+        menu.insertItem(link, at: 0)
+        menu.insertItem(.separator(), at: 1)
+        guard let window, let page = store.pages[path] else { return menu }
+        let note = NSMenu(title: "Note")
+        let path = self.path
+        func add(_ title: String, _ run: @escaping () -> Void) { note.addItem(ActionItem(title, run)) }
+        add("Open in New Tab") { window.open(path, newTab: true) }
+        add("Show in Finder") { window.showInFinder(path) }
+        add("Earlier Versions…") { window.showVersions(path) }
+        note.addItem(.separator())
+        add(page.starred ? "Remove Star" : "Star") { window.toggleStar(path) }
+        add("Move to…") { window.showMove(path) }
+        add("Add Sub-note…") { window.showNewSubPage(path) }
+        if store.dailyDay(of: path) == nil { add("Rename…") { window.showRename(path) } }
+        add("Share…") { window.showShare(path) }
+        note.addItem(.separator())
+        add("Delete") { window.delete(path) }
+        menu.addItem(.separator())
+        let holder = NSMenuItem(title: "Note", action: nil, keyEquivalent: "")
+        holder.submenu = note
+        menu.addItem(holder)
+        return menu
+    }
 
     // MARK: Find and replace
 
@@ -633,7 +703,6 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSLa
 
     func textViewDidChangeSelection(_ notification: Notification) {
         if textView.string != styled || line(of: textView.selectedRange().location) != active { restyle() }
-        else { placeTools() }
         updateMenu(typing: false)
         updateBar()
     }
@@ -693,6 +762,12 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSLa
             closeFind()
             return true
         }
+        // With nothing else open, Escape shows the finished page.
+        if command == #selector(NSResponder.cancelOperation(_:)), menu == nil {
+            save()
+            window?.editing = false
+            return true
+        }
         let text = view.string, selection = view.selectedRange()
         let edit: Typing.Edit?
         switch command {
@@ -706,6 +781,18 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSLa
                 ?? (command == #selector(NSResponder.insertNewline(_:)) ? nil
                     : Typing.Edit(range: selection, text: "\n",
                                   selection: NSRange(location: selection.location + 1, length: 0)))
+        case #selector(NSResponder.deleteBackward(_:)):
+            // On the empty line after a paragraph, Backspace takes the whole paragraph
+            // break (the blank line too), so the cursor returns to the paragraph's end.
+            let ns = text as NSString
+            let at = selection.location
+            guard selection.length == 0, at >= 3, ns.character(at: at - 1) == 10, ns.character(at: at - 2) == 10,
+                  at == ns.length || ns.character(at: at) == 10,
+                  let before = lines.last(where: { NSMaxRange($0.range) <= at - 2 }),
+                  before.kind == .paragraph, !before.isEmpty(in: ns), NSMaxRange(before.range) == at - 2
+            else { return false }
+            edit = Typing.Edit(range: NSRange(location: at - 2, length: 2), text: "",
+                               selection: NSRange(location: at - 2, length: 0))
         case #selector(NSResponder.insertTab(_:)): edit = Typing.indent(text, selection, out: false, page: path)
         case #selector(NSResponder.insertBacktab(_:)): edit = Typing.indent(text, selection, out: true, page: path)
         default: return false
@@ -717,6 +804,7 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSLa
 
     func textView(_ view: NSTextView, clickedOnLink link: Any, at index: Int) -> Bool {
         guard let target = link as? String else { return false }
+        if (view as? MarkdownTextView)?.keepsLinksShut == true { return true }
         if target.contains(":"), let url = URL(string: target) {
             NSWorkspace.shared.open(url)
         } else {
@@ -806,6 +894,9 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSLa
                 own[.foregroundColor] = editing ? faint : .clear
                 style.minimumLineHeight = 24
                 style.lineBreakMode = .byClipping
+                // Words right under a divider start where they would after a
+                // blank line (an 8-point gap), so the two files look alike.
+                if i + 1 < lines.count, lines[i + 1].kind != .blank { style.paragraphSpacing += 8 }
             case .card(.video):
                 // The markdown sits above the video, which takes the room under it.
                 own[.font] = NSFont.monospacedSystemFont(ofSize: size - 4, weight: .regular)
@@ -918,8 +1009,9 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSLa
                 }
             }
             for mark in line.marks {
-                if editing { storage.addAttribute(.foregroundColor, value: faint, range: mark) }
-                else if !pictured.contains(mark.location) { hidden.insert(integersIn: mark.location..<NSMaxRange(mark)) }
+                // Inline marks (**, *, ~~, `, link brackets) stay unseen on the line being
+                // edited too: the formatting bar and the "/" menu do the formatting.
+                if !pictured.contains(mark.location) { hidden.insert(integersIn: mark.location..<NSMaxRange(mark)) }
             }
             for note in line.comments {
                 hidden.insert(integersIn: note.location..<NSMaxRange(note))
@@ -938,7 +1030,6 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSLa
         layout.invalidateGlyphs(forCharacterRange: all, changeInLength: 0, actualCharacterRange: nil)
         layout.invalidateLayout(forCharacterRange: all, actualCharacterRange: nil)
         textView.needsDisplay = true
-        placeTools()
         updateBar()
         // Later, since this can run while the views are being redrawn.
         if find?.open == true { DispatchQueue.main.async { [weak self] in self?.searchAgain() } }
@@ -1040,11 +1131,22 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSLa
         switch choice.action {
         case .write: break
         case .subPage: window?.showNewSubPage(path)
-        case .attach, .picture:
+        case .attach, .picture, .audio, .video:
             save()
-            window?.chooseFiles(for: path, linking: false, pictures: choice.action == .picture,
+            let kinds: [UTType]? = choice.action == .picture ? [.image] : choice.action == .audio ? [.audio]
+                : choice.action == .video ? [.movie] : nil
+            window?.chooseFiles(for: path, linking: false, pictures: choice.action == .picture, only: kinds,
+                                askingHow: choice.action == .audio || choice.action == .video,
                                 at: spot(from: textView.selectedRange().location))
         }
+    }
+
+    /// Audio or a video from the File menu or its shortcut, put where the
+    /// cursor is.
+    func addMedia(audio: Bool) {
+        save()
+        window?.chooseFiles(for: path, linking: false, only: audio ? [.audio] : [.movie], askingHow: true,
+                            at: spot(from: textView.selectedRange().location))
     }
 
     private func take(_ choice: Mention.Choice, replacing range: NSRange) {
@@ -1054,6 +1156,17 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSLa
         }
         switch choice {
         case .note(let note): put(note.path, note.title)
+        case .createSub(let title):
+            // Inside this one; the link is all that goes on the page, since the
+            // side panel already lists it.
+            save()
+            do {
+                put(try store.makeSubNote(title, under: path), title)
+                save()
+                window?.notice = Notice(text: "Created “\(title)” inside this note")
+            } catch {
+                window?.notice = Notice(text: error.localizedDescription)
+            }
         case .create(let title):
             // The new note goes beside this one, and this one stays on screen.
             save()
@@ -1082,6 +1195,8 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSLa
                             detail: store.pages[note.path].map { store.context(of: $0) } ?? "")
                 case .create(let title):
                     MenuRow(id: "new", symbol: "plus", title: "Create “\(title)”", detail: "New note")
+                case .createSub(let title):
+                    MenuRow(id: "newsub", symbol: "doc.badge.plus", title: "Create “\(title)” as sub-note", detail: "Inside this note")
                 }
             }
         }
@@ -1196,54 +1311,9 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSLa
         barX = nil
     }
 
-    // MARK: Buttons beside the cursor
-
     /// After the view has finished resizing or being set up.
     func placeToolsSoon() {
-        DispatchQueue.main.async { [weak self] in
-            self?.placeTools()
-            self?.updateBar()
-        }
-    }
-
-    /// Puts the buttons in the margin across from the cursor's row. They stay
-    /// in sight when that row is scrolled away.
-    func placeTools() {
-        guard let textView, let scroll = textView.enclosingScrollView, let container = textView.textContainer,
-              !textView.hasMarkedText() else { return }
-        guard follows else {
-            tools?.isHidden = true
-            return
-        }
-        let origin = textView.textContainerOrigin
-        let left = origin.x + container.size.width - Self.margin + 16
-        let room = textView.bounds.width - left - 8
-        let view = EditorTools(path: path, palette: palette, window: window, stacked: room < 215)
-        let host: ArrowHost<EditorTools>
-        if let tools {
-            tools.rootView = view
-            host = tools
-        } else {
-            host = ArrowHost(rootView: view)
-            // Over the scrolling text rather than in it, so a click on them
-            // never moves the cursor.
-            scroll.addSubview(host, positioned: .above, relativeTo: nil)
-            tools = host
-        }
-        let size = host.fittingSize
-
-        layout.ensureLayout(for: container)
-        let row = cursorRow()
-        // Side by side they centre on the row; stacked, the first one does.
-        let first: CGFloat = view.stacked ? 28 : size.height
-        let wanted = origin.y + row.midY - first / 2
-        let seen = textView.visibleRect
-        let y = min(max(wanted, seen.minY + 6), max(seen.maxY - size.height - 6, seen.minY + 6))
-        let spot = scroll.convert(NSPoint(x: left, y: y.rounded()), from: textView)
-        // The scroll view may count up from the bottom.
-        let top = scroll.isFlipped ? spot.y : spot.y - size.height
-        host.frame = NSRect(x: spot.x, y: top, width: size.width, height: size.height)
-        host.isHidden = false
+        DispatchQueue.main.async { [weak self] in self?.updateBar() }
     }
 
     /// Gives hidden characters no glyph, so they take no room.
@@ -1413,7 +1483,9 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSLa
             return (title, preview.isEmpty ? "Empty note" : preview, "doc.text")
         case .file(let file):
             let there = FileManager.default.fileExists(atPath: file.url.path)
-            return (file.name, !there ? "The file is missing" : file.linked ? "Linked to the original" : "Attached file", "paperclip")
+            return (file.name, !there ? (file.linked ? "The original is missing" : "The file is missing")
+                    : file.linked ? "Linked to the original" : "Attached file",
+                    there ? "paperclip" : "exclamationmark.triangle.fill")
         case .video(let video, let title):
             return (title ?? video.url.absoluteString, "YouTube video · plays in reading view", "play.rectangle")
         }
@@ -1624,9 +1696,32 @@ final class DecoratedLayoutManager: NSLayoutManager {
                 let about = controller.describe(card)
                 let rect = NSRect(x: origin.x + margin, y: place.all.minY + 2, width: right - origin.x - margin, height: 38)
                 let picture = NSRect(x: rect.minX, y: rect.minY + 1, width: 28, height: 36)
-                ink.withAlphaComponent(0.1).setFill()
-                NSBezierPath(roundedRect: picture, xRadius: 4, yRadius: 4).fill()
-                symbol(about.symbol, in: picture.insetBy(dx: 7, dy: 10), color: quiet)
+                let gone = about.symbol == "exclamationmark.triangle.fill"
+                var isPage = false
+                if case .page = card { isPage = true }
+                if isPage {
+                    // The same little page of lines the reading view draws.
+                    let look = controller.look
+                    NSColor(look.thumb).setFill()
+                    NSBezierPath(roundedRect: picture, xRadius: 4, yRadius: 4).fill()
+                    func line(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ color: Color) {
+                        NSColor(color).setFill()
+                        NSRect(x: picture.minX + x, y: picture.minY + y, width: width, height: 1).fill()
+                    }
+                    line(4, 5, 14, look.text.opacity(0.75))
+                    line(4, 9, 20, look.thumbLine)
+                    line(4, 12, 17, look.thumbLine)
+                    for (y, width) in [(16.0, 13.0), (19, 16), (22, 11)] {
+                        line(4, y, 2, look.text.opacity(0.6))
+                        line(8, y, width, look.thumbLine)
+                    }
+                    line(4, 26, 20, look.thumbLine)
+                    line(4, 29, 12, look.thumbLine)
+                } else {
+                    (gone ? NSColor.systemRed.withAlphaComponent(0.14) : ink.withAlphaComponent(0.1)).setFill()
+                    NSBezierPath(roundedRect: picture, xRadius: 4, yRadius: 4).fill()
+                    symbol(about.symbol, in: picture.insetBy(dx: gone ? 5 : 7, dy: gone ? 9 : 10), color: gone ? .systemRed : quiet)
+                }
                 let clip = NSMutableParagraphStyle()
                 clip.lineBreakMode = .byTruncatingTail
                 (about.title as NSString).draw(
@@ -1635,7 +1730,7 @@ final class DecoratedLayoutManager: NSLayoutManager {
                                      .foregroundColor: ink, .paragraphStyle: clip])
                 (about.detail as NSString).draw(
                     in: NSRect(x: picture.maxX + 9, y: rect.minY + size + 7, width: rect.width - 40, height: size + 3),
-                    withAttributes: [.font: NSFont.systemFont(ofSize: size - 2), .foregroundColor: quiet,
+                    withAttributes: [.font: NSFont.systemFont(ofSize: size - 2), .foregroundColor: gone ? NSColor.systemRed : quiet,
                                      .paragraphStyle: clip])
             default:
                 break
@@ -1694,7 +1789,8 @@ final class MarkdownTextView: NSTextView {
         // Lines up with the title: a 690-point column with 40 each side.
         // Measured on the whole scroll view, as the title is.
         let width = enclosingScrollView?.frame.width ?? newSize.width
-        let side = max((width - 770) / 2 + 40 - EditorController.margin, 4)
+        let column = TitlePlace.column(wide: controller?.isWide ?? false)
+        let side = max((width - (column + 80)) / 2 + 40 - EditorController.margin, 4)
         if abs(textContainerInset.width - side) > 0.5 { textContainerInset = NSSize(width: side, height: 14) }
         controller?.placeToolsSoon()
         controller?.placePlayers()
@@ -1752,15 +1848,28 @@ final class MarkdownTextView: NSTextView {
                 }
             }
         }
+        // Writing, a click puts the cursor on a link's line, as anywhere else;
+        // Command-click follows it. Left to itself a text view follows the link and
+        // leaves the cursor where it was, so the line being edited changes under it.
+        let overLink = !event.modifierFlags.contains(.command) && isOnLink(event)
+        if overLink {
+            window?.makeFirstResponder(self)
+            setSelectedRange(NSRange(location: characterIndexForInsertion(at: point), length: 0))
+        }
+        keepsLinksShut = overLink
         // This returns once the button is up and the selection is settled.
         choosing = true
         super.mouseDown(with: event)
         choosing = false
+        keepsLinksShut = false
         controller?.updateBar()
     }
 
     /// Set while the mouse is selecting.
     private(set) var choosing = false
+
+    /// Set during a click that only places the cursor, so a link under it isn't opened.
+    var keepsLinksShut = false
 
     /// Text with new lines going in before a line's hidden note goes after it
     /// instead, so the note stays with its line.
@@ -1788,13 +1897,19 @@ final class MarkdownTextView: NSTextView {
     }
 
     // The hand over a link, which a text view doesn't always give by itself.
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard let base = super.menu(for: event), let controller else { return super.menu(for: event) }
+        let at = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
+        return controller.menu(adding: base, at: at)
+    }
+
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
-        if isOnLink(event) { NSCursor.pointingHand.set() }
+        if isOnLink(event) { (event.modifierFlags.contains(.command) ? NSCursor.pointingHand : NSCursor.iBeam).set() }
     }
 
     override func cursorUpdate(with event: NSEvent) {
-        if isOnLink(event) { NSCursor.pointingHand.set() }
+        if isOnLink(event) { (event.modifierFlags.contains(.command) ? NSCursor.pointingHand : NSCursor.iBeam).set() }
         else { super.cursorUpdate(with: event) }
     }
 
@@ -1853,4 +1968,16 @@ final class MarkdownTextView: NSTextView {
         controller.drop(dropped, at: at, linking: NSEvent.modifierFlags.contains(.option))
         return true
     }
+}
+
+/// A menu item that runs a closure.
+final class ActionItem: NSMenuItem {
+    private let run: () -> Void
+    init(_ title: String, _ run: @escaping () -> Void) {
+        self.run = run
+        super.init(title: title, action: #selector(fire), keyEquivalent: "")
+        target = self
+    }
+    required init(coder: NSCoder) { fatalError() }
+    @objc private func fire() { run() }
 }

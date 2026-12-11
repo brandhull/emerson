@@ -1,0 +1,29 @@
+# Only here so Xcode will make the Mac signing profile that allows iCloud for Emerson.
+# `sh Mac/profile.sh` builds it and keeps the profile for build.sh to embed.
+name: ProfileCarrier
+options:
+  deploymentTarget:
+    macOS: "14.0"
+settings:
+  base:
+    DEVELOPMENT_TEAM: D53LTKT473
+    CODE_SIGN_STYLE: Automatic
+targets:
+  ProfileCarrier:
+    type: application
+    platform: macOS
+    sources: [main.swift]
+    entitlements:
+      path: Emerson.entitlements
+      properties:
+        com.apple.developer.icloud-container-identifiers: [iCloud.com.brandonhull.emerson]
+        com.apple.developer.icloud-services: [CloudDocuments]
+        com.apple.developer.ubiquity-container-identifiers: [iCloud.com.brandonhull.emerson]
+        com.apple.application-identifier: D53LTKT473.com.brandonhull.emerson
+        com.apple.developer.team-identifier: D53LTKT473
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.brandonhull.emerson
+        PRODUCT_NAME: ProfileCarrier
+        ENABLE_HARDENED_RUNTIME: NO
+        GENERATE_INFOPLIST_FILE: YES

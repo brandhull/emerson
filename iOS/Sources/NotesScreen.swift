@@ -90,11 +90,12 @@ struct FolderRow: View {
             HStack(spacing: 14) {
                 Image(systemName: symbol).font(Typo.title3).foregroundStyle(look.palette.accent)
                     .frame(width: width)
-                Text(folder.name).font(Typo.body.weight(waiting ? .semibold : .regular)).foregroundStyle(look.palette.text)
+                (Text(folder.name).fontWeight(waiting ? .semibold : .regular) + Text(store.shownCount(folder).map { " (\($0))" } ?? "").fontWeight(.light)).font(Typo.body).foregroundStyle(look.palette.text)
                 Spacer(minLength: 0)
-                let count = folder.folders.count + folder.pages.count
-                Text(waiting ? "\(count) to file" : "\(count)").font(Typo.subheadline.monospacedDigit())
-                    .foregroundStyle(waiting ? look.palette.accent : look.palette.secondary)
+                if waiting {
+                    Text("\(folder.folders.count + folder.pages.count) to file").font(Typo.subheadline.monospacedDigit())
+                        .foregroundStyle(look.palette.accent)
+                }
                 Image(systemName: "chevron.right").font(Typo.footnote.weight(.semibold))
                     .foregroundStyle(look.palette.secondary.opacity(0.6))
             }

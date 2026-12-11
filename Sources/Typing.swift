@@ -16,6 +16,18 @@ enum Typing {
     /// paragraph, which markdown marks with a blank line. On an empty item it
     /// ends the list. With `soft` (Shift-Return) the next line stays part of
     /// what came before. Nil leaves the key to do its usual work.
+    /// Where the link holding this spot ends, if the spot is inside its markdown
+    /// (after its opening "[" and before the end of its closing "](...)").
+    static func linkEnd(around location: Int, in line: Markup.Line) -> Int? {
+        for span in line.spans {
+            guard case .link = span.style,
+                  let open = line.marks.first(where: { NSMaxRange($0) == span.range.location }),
+                  let close = line.marks.first(where: { $0.location == NSMaxRange(span.range) }) else { continue }
+            if location > open.location, location < NSMaxRange(close) { return NSMaxRange(close) }
+        }
+        return nil
+    }
+
     static func newline(_ text: String, _ selection: NSRange, soft: Bool = false, page path: String) -> Edit? {
         let source = text as NSString
         let lines = Markup.lines(text, page: path)
@@ -28,6 +40,8 @@ enum Typing {
            at >= last.location {
             at = NSMaxRange(line.range)
         }
+        // Inside a link, a break would split its markdown, so it goes after the link.
+        if selection.length == 0, let end = linkEnd(around: at, in: line) { at = end }
         let range = NSRange(location: at, length: at == selection.location ? selection.length : 0)
         func put(_ added: String) -> Edit {
             Edit(range: range, text: added, selection: NSRange(location: at + (added as NSString).length, length: 0))

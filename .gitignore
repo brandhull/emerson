@@ -28,3 +28,10 @@ README_preview.html
 
 # Icon option board that shows other apps
 Design/icon-concepts.png
+
+# Signing profile and its helper project (made by Mac/profile.sh)
+Mac/emerson.provisionprofile
+Mac/ProfileCarrier/*.xcodeproj/
+
+# Private: names the other apps
+Integration/

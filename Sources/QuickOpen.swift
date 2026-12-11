@@ -13,12 +13,26 @@ struct QuickOpen: View {
     @State private var restingPointer = NSEvent.mouseLocation
     @FocusState private var focused: Bool
 
-    private var sections: [(title: String, results: [SearchResult])] {
+    /// A row: a folder, or a note with the line that matched.
+    private enum Item: Identifiable {
+        case folder(Folder)
+        case note(SearchResult)
+        var id: String {
+            switch self {
+            case .folder(let folder): return "folder:" + folder.path
+            case .note(let result): return result.id
+            }
+        }
+    }
+
+    private var sections: [(title: String, results: [Item])] {
         if query.trimmingCharacters(in: .whitespaces).isEmpty {
-            return [("Recent", store.recentPages.map { SearchResult(page: $0, snippet: nil) })]
+            return [("Recent", store.recentPages.map { .note(SearchResult(page: $0, snippet: nil)) })]
         }
         let found = store.search(query)
-        return [("Notes", found.titles), ("In the text", found.text)].filter { !$0.1.isEmpty }
+        return [("Folders", store.matchingFolders(query).map { Item.folder($0) }),
+                ("Notes", found.titles.map { Item.note($0) }),
+                ("In the text", found.text.map { Item.note($0) })].filter { !$0.1.isEmpty }
     }
 
     var body: some View {
@@ -84,32 +98,51 @@ struct QuickOpen: View {
         .onAppear { DispatchQueue.main.async { focused = true } }
     }
 
-    private func choose(_ flat: [SearchResult], newTab: Bool = false) {
+    private func choose(_ flat: [Item], newTab: Bool = false) {
         guard flat.indices.contains(selection) else { return }
         pick(flat[selection], newTab: newTab)
     }
 
-    private func pick(_ result: SearchResult, newTab: Bool) {
+    private func pick(_ item: Item, newTab: Bool) {
+        guard case .note(let result) = item else {
+            if case .folder(let folder) = item {
+                window.open(folder.path, newTab: newTab || inNewTab)
+                window.panel = nil
+            }
+            return
+        }
         // A match in the text lands on its line; a title match opens at the top.
         let phrase = query.trimmingCharacters(in: .whitespaces)
         window.open(result.page.path, newTab: newTab || inNewTab, finding: result.snippet == nil ? [] : [phrase])
         window.panel = nil
     }
 
-    private func row(_ result: SearchResult, index: Int, flat: [SearchResult]) -> some View {
+    private func row(_ item: Item, index: Int, flat: [Item]) -> some View {
         Button {
-            pick(result, newTab: NSEvent.modifierFlags.contains(.command))
+            pick(item, newTab: NSEvent.modifierFlags.contains(.command))
         } label: {
             HStack(alignment: .top, spacing: 12) {
-                Thumbnail(palette: palette)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(result.page.title).font(.system(size: 14, weight: .medium)).foregroundStyle(palette.text)
-                    Text(store.context(of: result.page)).font(.system(size: 12)).foregroundStyle(palette.secondary)
-                    if let snippet = result.snippet {
-                        Text(snippet).font(.system(size: 12)).foregroundStyle(palette.text.opacity(0.7))
+                switch item {
+                case .folder(let folder):
+                    Image(systemName: "folder").font(.system(size: 15)).foregroundStyle(palette.secondary)
+                        .frame(width: 28, height: 36)
+                        .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(palette.thumb))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(folder.name).font(.system(size: 14, weight: .medium)).foregroundStyle(palette.text)
+                        Text(store.folderContext(of: folder)).font(.system(size: 12)).foregroundStyle(palette.secondary)
                     }
+                    .lineLimit(1)
+                case .note(let result):
+                    Thumbnail(palette: palette)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(result.page.title).font(.system(size: 14, weight: .medium)).foregroundStyle(palette.text)
+                        Text(store.context(of: result.page)).font(.system(size: 12)).foregroundStyle(palette.secondary)
+                        if let snippet = result.snippet {
+                            Text(snippet).font(.system(size: 12)).foregroundStyle(palette.text.opacity(0.7))
+                        }
+                    }
+                    .lineLimit(1)
                 }
-                .lineLimit(1)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 10).padding(.vertical, 7)

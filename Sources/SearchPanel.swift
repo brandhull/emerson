@@ -33,6 +33,7 @@ struct SearchPanel: View {
     @State private var query = ""
     @State private var selection = 0
     @State private var hits: [SearchHit] = []
+    @State private var folders: [Folder] = []   // matching by name, ahead of the notes
     @State private var total = 0
     @State private var restingPointer = NSEvent.mouseLocation
     @FocusState private var focused: Bool
@@ -50,7 +51,7 @@ struct SearchPanel: View {
                     .foregroundStyle(palette.text)
                     .focused($focused)
                     .onSubmit { open() }
-                    .onKeyPress(.downArrow) { selection = min(selection + 1, max(hits.count - 1, 0)); return .handled }
+                    .onKeyPress(.downArrow) { selection = min(selection + 1, max(folders.count + hits.count - 1, 0)); return .handled }
                     .onKeyPress(.upArrow) { selection = max(selection - 1, 0); return .handled }
                     .onKeyPress(.escape) { window.panel = nil; return .handled }
                     // Delete in an empty field widens the search to everything.
@@ -70,19 +71,23 @@ struct SearchPanel: View {
             ScrollViewReader { scroll in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 2) {
-                        if hits.isEmpty {
+                        if hits.isEmpty && folders.isEmpty {
                             Text("Nothing found.").font(.system(size: 13)).foregroundStyle(palette.secondary).padding(14)
                         }
                         // Rows are known by their note, never by position, or a
                         // new result can keep showing the old one's words.
+                        ForEach(Array(folders.enumerated()), id: \.element.id) { i, folder in
+                            folderRow(folder, index: i)
+                        }
                         ForEach(Array(hits.enumerated()), id: \.element.id) { i, hit in
-                            row(hit, index: i)
+                            row(hit, index: folders.count + i)
                         }
                     }
                     .padding(8)
                 }
                 .onChange(of: selection) { _, new in
-                    if hits.indices.contains(new) { scroll.scrollTo(hits[new].id) }
+                    if folders.indices.contains(new) { scroll.scrollTo(folders[new].id) }
+                    else if hits.indices.contains(new - folders.count) { scroll.scrollTo(hits[new - folders.count].id) }
                 }
                 // A new list starts at its top.
                 .onChange(of: hits) { if let first = hits.first { scroll.scrollTo(first.id, anchor: .top) } }
@@ -115,12 +120,18 @@ struct SearchPanel: View {
 
     private func run() {
         (hits, total) = store.index.search(query, in: scope)
+        // Folders are found from everywhere, not from inside one.
+        folders = scope == nil ? store.matchingFolders(query) : []
         selection = 0
     }
 
     private func open(newTab: Bool = false) {
-        guard hits.indices.contains(selection) else { return }
-        pick(hits[selection], newTab: newTab)
+        if folders.indices.contains(selection) {
+            window.open(folders[selection].path, newTab: newTab)
+            window.panel = nil
+        } else if hits.indices.contains(selection - folders.count) {
+            pick(hits[selection - folders.count], newTab: newTab)
+        }
     }
 
     private func pick(_ hit: SearchHit, newTab: Bool) {
@@ -147,6 +158,35 @@ struct SearchPanel: View {
 
     private func marked(_ text: String) -> AttributedString {
         AttributedString(text).marking(SearchIndex.words(query), with: palette.accent.opacity(0.35))
+    }
+
+    private func folderRow(_ folder: Folder, index: Int) -> some View {
+        Button {
+            window.open(folder.path, newTab: NSEvent.modifierFlags.contains(.command))
+            window.panel = nil
+        } label: {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "folder").font(.system(size: 15)).foregroundStyle(palette.secondary)
+                    .frame(width: 28, height: 36)
+                    .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(palette.thumb))
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 8) {
+                        Text(marked(folder.name)).font(.system(size: 14, weight: .semibold)).foregroundStyle(palette.text)
+                        Text(store.folderContext(of: folder)).font(.system(size: 12)).foregroundStyle(palette.secondary)
+                    }
+                }
+                .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(index == selection ? palette.accent.opacity(0.18) : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onContinuousHover { phase in
+            if case .active = phase, NSEvent.mouseLocation != restingPointer { selection = index }
+        }
     }
 
     private func row(_ hit: SearchHit, index: Int) -> some View {

@@ -34,6 +34,7 @@ targets:
           - Typing.swift
           - Slash.swift
           - Mention.swift
+          - BlockLinks.swift
           - Format.swift
           - Changes.swift
           - Safety.swift
@@ -41,6 +42,8 @@ targets:
           - Conflicts.swift
           - CloudVersions.swift
           - Weekly.swift
+          - QuickWords.swift
+          - RowDrop.swift
           - Export.swift
           - WebPage.swift
           - WebShare.swift
@@ -63,12 +66,21 @@ targets:
       path: Emerson.entitlements
       properties:
         com.apple.security.application-groups: [group.com.brandonhull.emerson]
+        com.apple.developer.icloud-container-identifiers: [iCloud.com.brandonhull.emerson]
+        com.apple.developer.icloud-services: [CloudDocuments]
+        com.apple.developer.ubiquity-container-identifiers: [iCloud.com.brandonhull.emerson]
     info:
       path: Info.plist
       properties:
         CFBundleURLTypes:
           - CFBundleURLName: com.brandonhull.emerson
             CFBundleURLSchemes: [emerson]
+        # The container shows in iCloud Drive (Files, Finder) as a plain folder named Emerson.
+        NSUbiquitousContainers:
+          iCloud.com.brandonhull.emerson:
+            NSUbiquitousContainerIsDocumentScopePublic: true
+            NSUbiquitousContainerName: Emerson
+            NSUbiquitousContainerSupportedFolderLevels: Any
     postBuildScripts:
       - name: Stamp build number
         basedOnDependencyAnalysis: false

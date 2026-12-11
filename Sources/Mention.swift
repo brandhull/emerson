@@ -10,7 +10,8 @@ enum Mention {
 
     enum Choice: Equatable {
         case note(Note)
-        case create(String)         // a new note of this name
+        case create(String)         // a new note of this name, beside this one
+        case createSub(String)      // a new note of this name, inside this one
     }
 
     /// The most the menu offers.
@@ -73,8 +74,8 @@ enum Mention {
         // A long run of words matching nothing is only writing.
         if found.isEmpty, words.count > 4 { return [] }
         var result = found.sorted { ($0.rank, $0.order) < ($1.rank, $1.order) }
-            .prefix(taken ? most : most - 1).map { Choice.note($0.note) }
-        if !taken { result.append(.create(name)) }
+            .prefix(taken ? most : most - 2).map { Choice.note($0.note) }
+        if !taken { result.append(.create(name)); result.append(.createSub(name)) }
         return result
     }
 

@@ -150,7 +150,7 @@ struct SidePanel: View {
     private func branch(_ folder: Folder, depth: Int) -> AnyView {
         let isOpen = open.contains(folder.path)
         return AnyView(Group {
-            row(folder.name, folder.path.hasSuffix("/Inbox") ? "tray" : "folder", .folder(folder.path), depth: depth,
+            row(folder.name, count: store.shownCount(folder), folder.path.hasSuffix("/Inbox") ? "tray" : "folder", .folder(folder.path), depth: depth,
                 open: isOpen) {
                 if open.remove(folder.path) == nil { open.insert(folder.path); sortTarget = folder.path }
                 else if sortTarget == folder.path { sortTarget = nil }
@@ -164,7 +164,7 @@ struct SidePanel: View {
         })
     }
 
-    private func row(_ title: String, _ symbol: String, _ route: Route, depth: Int = 0,
+    private func row(_ title: String, count: Int? = nil, _ symbol: String, _ route: Route, depth: Int = 0,
                      open: Bool? = nil, toggle: (() -> Void)? = nil) -> some View {
         let palette = look.palette
         let on = nav.tabs[nav.index].current == route
@@ -175,7 +175,7 @@ struct SidePanel: View {
             } label: {
                 HStack(spacing: 10) {
                     Image(systemName: symbol).foregroundStyle(palette.accent).frame(width: 26)
-                    Text(title).foregroundStyle(palette.text).lineLimit(1)
+                    (Text(title) + Text(count.map { " (\($0))" } ?? "").fontWeight(.light)).foregroundStyle(palette.text).lineLimit(1)
                     Spacer(minLength: 0)
                 }
                 .font(Typo.body)

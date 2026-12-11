@@ -63,7 +63,19 @@ struct SearchIndex {
         let text = fold(lines.joined(separator: "\n"))
         var starts = [0]
         for (i, byte) in text.enumerated() where byte == 10 { starts.append(i + 1) }
-        return Entry(note: note, lines: lines, title: fold(note.title), text: text, lineStarts: starts)
+        return Entry(note: note, lines: lines, title: fold(Self.dated(note.title)), text: text, lineStarts: starts)
+    }
+
+    /// A daily note is titled with its date (2026-03-14). Searching goes by how it is read
+    /// as well: "Saturday March 14 Mar 2026".
+    private static func dated(_ title: String) -> String {
+        let parts = title.split(separator: "-")
+        guard parts.count == 3, parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,
+              let day = Day.date(title) else { return title }
+        let words = DateFormatter()
+        words.locale = Locale(identifier: "en_US_POSIX")
+        words.dateFormat = "EEEE MMMM MMM d yyyy"
+        return title + " " + words.string(from: day)
     }
 
     // MARK: Search

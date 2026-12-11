@@ -20,6 +20,10 @@ struct Page: Identifiable, Hashable {
     var sharedID: String?        // published as a web page at this id
     var sharedProtected = false  // ... locked with a password
     var open = false             // a locked note that has been unlocked, its words readable
+    var wideChoice: Bool?        // `width: wide` or `width: usual` in its header; none follows Settings
+    static let defaultWideKey = "defaultWide"
+    /// Whether this note is drawn in the wide column on the Mac.
+    var wide: Bool { wideChoice ?? UserDefaults.standard.bool(forKey: Self.defaultWideKey) }
 
     var url: URL { URL(fileURLWithPath: path) }
     /// The folder that holds this page's sub-pages shares its file name.
@@ -101,6 +105,9 @@ final class NoteStore: ObservableObject {
         didSet { UserDefaults.standard.set(weeklyTemplate, forKey: "weeklyTemplate") }
     }
     @Published private(set) var tree = Folder(path: "", name: "", folders: [], pages: [])
+    /// How many notes each folder holds, counting those in its sub-folders and
+    /// sub-notes. A folder with none is missing.
+    @Published private(set) var folderCounts: [String: Int] = [:]
     @Published private(set) var pages: [String: Page] = [:]
     @Published private(set) var recents: [String] = UserDefaults.standard.stringArray(forKey: "recents") ?? []
 
@@ -168,6 +175,12 @@ final class NoteStore: ObservableObject {
         return try Library.newSubPage(title, under: path)
     }
 
+    /// A sub-note with nothing listed on its parent's page. Returns its file.
+    func makeSubNote(_ title: String, under path: String) throws -> String {
+        defer { reload() }
+        return try Library.makeSubPage(title, under: path).file
+    }
+
     // MARK: Reading
 
     func reload() {
@@ -180,6 +193,7 @@ final class NoteStore: ObservableObject {
         // Daily notes are reached through Daily Notes, not the folder list.
         if dailyEnabled { listing.folders.removeAll { $0.path == dailyFolder } }
         tree = listing
+        folderCounts = Library.folderCounts(of: found.keys, root: root)
         // A private note's tasks stay out of the lists, even while it is open.
         dueTasks = found.values.filter { $0.folders.first != "Templates" && !$0.locked }.flatMap { page in
             TaskLines.entries(page.body.components(separatedBy: "\n")).compactMap { task in
@@ -288,6 +302,19 @@ final class NoteStore: ObservableObject {
             guard lines.first == "---", let end = lines.dropFirst().firstIndex(of: "---") else { return }
             var head = Array(lines[1..<end]).filter { NoteFont.from(header: $0) == nil }
             if let font { head.append("font: \(font.rawValue)") }
+            lines.replaceSubrange(1..<end, with: head)
+        }
+    }
+
+    // MARK: Width
+
+    /// Gives a note the wide column (or the usual one). A style, not an edit.
+    @discardableResult
+    func setWide(_ path: String, _ wide: Bool?) throws -> Change {
+        try rewrite(path, touching: false) { lines in
+            guard lines.first == "---", let end = lines.dropFirst().firstIndex(of: "---") else { return }
+            var head = Array(lines[1..<end]).filter { $0 != "width: wide" && $0 != "width: usual" }
+            if let wide { head.append(wide ? "width: wide" : "width: usual") }
             lines.replaceSubrange(1..<end, with: head)
         }
     }
@@ -432,7 +459,10 @@ final class NoteStore: ObservableObject {
         var sharedID: String?
         var sharedProtected = false
         var font: NoteFont?
+        var wide: Bool?
         for line in front {
+            if line == "width: wide" { wide = true }
+            if line == "width: usual" { wide = false }
             if let named = NoteFont.from(header: line) { font = named }
             if line.hasPrefix("shared: ") { sharedID = String(line.dropFirst(8)) }
             if line == "shared-protected: true" { sharedProtected = true }
@@ -451,7 +481,7 @@ final class NoteStore: ObservableObject {
         found[path] = Page(path: path, title: title, starred: starred, parent: parent,
                            folders: folders, body: body, modified: modified, created: created!, noteID: noteID,
                            unreadable: read == nil, locked: locked, font: font, sharedID: sharedID,
-                           sharedProtected: sharedProtected, open: opened != nil)
+                           sharedProtected: sharedProtected, open: opened != nil, wideChoice: wide)
         let subfolder = String(path.dropLast(3))
         for file in list(subfolder).files {
             scanPage(subfolder + "/" + file, parent: path, folders: folders, into: &found)
@@ -546,6 +576,14 @@ final class NoteStore: ObservableObject {
         return page.folders.isEmpty ? "Notes" : page.folders.joined(separator: " › ")
     }
 
+    /// Where a folder sits, for a search result: the folders above it, with
+    /// how many notes it holds.
+    func folderContext(of folder: Folder) -> String {
+        let above = folders(above: folder.path).map(\.name)
+        let place = above.isEmpty ? "Folder" : above.joined(separator: " › ")
+        return shownCount(folder).map { "\(place) · \($0) notes" } ?? place
+    }
+
     /// The folder for a new note made from the page at `path`: the one that
     /// page's document is in. Days and templates hold only their own.
     func folder(forNoteBeside path: String) -> String {
@@ -609,6 +647,18 @@ final class NoteStore: ObservableObject {
     func folder(at path: String) -> Folder? { find(path, in: tree) }
 
     /// The listed folders holding `path`, outermost first, short of the top.
+    /// A folder's name with how many notes it holds: "Personal (26)".
+    func shownName(_ folder: Folder) -> String {
+        guard let count = folderCounts[folder.path], count > 0 else { return folder.name }
+        return "\(folder.name) (\(count))"
+    }
+
+    /// How many notes a folder holds, for showing apart from its name; nil when none.
+    func shownCount(_ folder: Folder) -> Int? {
+        guard let count = folderCounts[folder.path], count > 0 else { return nil }
+        return count
+    }
+
     func folders(above path: String) -> [Folder] {
         var result: [Folder] = []
         var next = PageMover.parent(path)
@@ -662,6 +712,32 @@ final class NoteStore: ObservableObject {
                 found.text.compactMap { hit in pages[hit.path].map { SearchResult(page: $0, snippet: hit.snippet) } })
     }
 
+    /// Folders whose names hold every word typed, names starting with the
+    /// first word ahead of the rest. Templates stay out.
+    func matchingFolders(_ query: String, limit: Int = 8) -> [Folder] {
+        func fold(_ s: String) -> String {
+            s.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+        }
+        let words = SearchIndex.words(query).map(fold)
+        guard !words.isEmpty else { return [] }
+        var found: [Folder] = []
+        func walk(_ folder: Folder) {
+            for sub in folder.folders {
+                let name = fold(sub.name)
+                if sub.name != "Templates",
+                   words.allSatisfy({ name.contains($0) }) { found.append(sub) }
+                walk(sub)
+            }
+        }
+        walk(tree)
+        let first = words[0]
+        found.sort {
+            let a = fold($0.name).hasPrefix(first), b = fold($1.name).hasPrefix(first)
+            return a != b ? a : $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }
+        return Array(found.prefix(limit))
+    }
+
     /// Body text without markdown marks or link addresses, on one line.
     static func plain(_ body: String) -> String {
         SearchIndex.plainLines(body).joined(separator: " · ")
@@ -713,6 +789,26 @@ final class NoteStore: ObservableObject {
         }
     }
 
+    /// Moves the sub-note row for `row` (a note's path) above the row for
+    /// `other`, or below it.
+    @discardableResult
+    func moveSubNoteRow(_ path: String, row: String, beside other: String, below: Bool) throws -> Change {
+        try rewrite(path) { lines in
+            let folder = PageMover.parent(path)
+            let code = TaskLines.codeLines(lines)
+            func find(_ target: String) -> Int? {
+                lines.indices.first { i in
+                    guard !code.contains(i), let found = PageMover.cardTarget(lines[i]) else { return false }
+                    return PageMover.normalized(folder + "/" + found) == target
+                }
+            }
+            guard let from = find(row), find(other) != nil, row != other else { return }
+            let line = lines.remove(at: from)
+            guard let to = find(other) else { lines.insert(line, at: from); return }
+            lines.insert(line, at: below ? to + 1 : to)
+        }
+    }
+
     /// Changes what the `index`th task says.
     @discardableResult
     func setTaskText(_ path: String, index: Int, text: String, to words: String) throws -> Change {
@@ -749,6 +845,21 @@ final class NoteStore: ObservableObject {
         flushEditors()
         defer { reload() }
         return try Change.recording(path) { try Attachments.remove(picture, from: path) }
+    }
+
+    /// The mark of the block that starts at `bodyLine` of the note's body,
+    /// written into the file if the block has none. Nil for a block that can't
+    /// carry one (a code block).
+    func blockID(in path: String, bodyLine: Int) throws -> String? {
+        flushEditors()
+        defer { reload() }
+        var lines = try Vault.text(path).components(separatedBy: "\n")
+        var first = TaskLines.bodyStart(lines)
+        while first < lines.count, lines[first].isEmpty { first += 1 }
+        let before = lines
+        guard let id = BlockLinks.ensureID(in: &lines, at: first + bodyLine) else { return nil }
+        if lines != before { try Library.write(lines.joined(separator: "\n"), to: path) }
+        return id
     }
 
     /// The page a link into Emerson points at.
@@ -797,6 +908,41 @@ final class NoteStore: ObservableObject {
         var change = try rewrite(path) { TaskLines.add(&$0, text: text, due: day) }
         if !change.words.isEmpty { change.words[0].before = before }
         return change
+    }
+
+    /// Adds words to the end of a note as a paragraph of their own, ahead of its
+    /// Completed section, with a divider ahead of them if asked.
+    @discardableResult
+    func appendText(_ text: String, to path: String, separator: Bool) throws -> Change {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty else { return Change() }
+        return try rewrite(path) { lines in
+            if separator { TaskLines.appendParagraph(["*****"], to: &lines) }
+            TaskLines.appendParagraph(words.components(separatedBy: "\n"), to: &lines)
+        }
+    }
+
+    /// Adds a picture to the end of a note as a paragraph of its own, with a
+    /// line under it if given.
+    @discardableResult
+    func appendPicture(_ data: Data, named name: String, to path: String, under line: String? = nil) throws -> Change {
+        try rewrite(path) { lines in
+            let row = try Attachments.keep(data, named: name, for: path)
+            TaskLines.appendParagraph([row] + (line.map { ["", $0] } ?? []), to: &lines)
+        }
+    }
+
+    /// Makes a note holding `text` in `folder` (made if it is missing, as the
+    /// Inbox is) and returns its path.
+    func addNote(_ title: String, in folder: String, text: String) throws -> String {
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        let path = try addNote(title, in: folder)
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !words.isEmpty, let old = try? String(contentsOfFile: path, encoding: .utf8) {
+            try Library.write(old.trimmingCharacters(in: .newlines) + "\n\n" + words + "\n", to: path)
+            reload()
+        }
+        return path
     }
 
     /// Checks or unchecks the `index`th task in the file.
@@ -894,6 +1040,35 @@ final class NoteStore: ObservableObject {
         }
         walk(folder)
         return found.filter { $0.folders.first != "Templates" }
+    }
+
+    /// Notes (not templates or private notes) with finished tasks still out in the
+    /// body rather than under Completed. `scope` limits them to a note and its folder.
+    func pagesWithUnswept() -> [Page] {
+        pages.values.filter { page in
+            (!page.locked || page.open) && page.folders.first != "Templates"
+                && TaskLines.unsweptCount(page.body.components(separatedBy: "\n")) > 0
+        }.sorted { $0.path < $1.path }
+    }
+
+    /// Moves the finished tasks lying out on these notes under their Completed
+    /// sections. Undo puts every note back as it was.
+    func sweepFinished(on paths: [String]) throws -> (change: Change, count: Int) {
+        flushEditors()
+        defer { reload() }
+        var change = Change()
+        var count = 0
+        for path in paths {
+            guard let page = pages[path], !page.locked || page.open, let before = Change.read(path) else { continue }
+            var lines = before.components(separatedBy: "\n")
+            let moved = TaskLines.sweepFinished(&lines)
+            guard moved > 0 else { continue }
+            let after = lines.joined(separator: "\n")
+            try Library.write(after, to: path)
+            change.words.append(Change.Words(path: path, before: before, after: after))
+            count += moved
+        }
+        return (change, count)
     }
 
     /// Takes the finished tasks off these pages. Deleted, they are gone (Undo

@@ -188,7 +188,7 @@
     "Publisher": {
       "Type": "AWS::Lambda::Function",
       "Properties": {
-        "Runtime": "nodejs20.x",
+        "Runtime": "nodejs24.x",
         "Handler": "index.handler",
         "Timeout": 20,
         "MemorySize": 256,

@@ -57,7 +57,6 @@ struct SettingsSheet: View {
                     Text("Monday").tag(2)
                 }
             }
-            PublicLinkSettings()
             Section {
                 LabeledContent("Version", value: AppVersion.text)
             }

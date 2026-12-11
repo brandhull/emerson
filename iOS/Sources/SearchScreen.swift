@@ -34,6 +34,29 @@ struct SearchScreen: View {
                 ForEach(store.recentPages) { NoteRow(page: $0, context: store.context(of: $0)) }
             } else {
                 let result = store.index.search(query)
+                let folders = store.matchingFolders(query)
+                if !folders.isEmpty {
+                    GroupLabel(words: "Folders")
+                    ForEach(folders) { folder in
+                        Button {
+                            typing = false
+                            nav.open(.folder(folder.path))
+                        } label: {
+                            HStack(spacing: 14) {
+                                Image(systemName: "folder").foregroundStyle(palette.secondary)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(marked(folder.name, words)).font(Typo.body.weight(.semibold)).foregroundStyle(palette.text)
+                                    Text(store.folderContext(of: folder)).font(Typo.footnote).foregroundStyle(palette.secondary)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 12)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
                 GroupLabel(words: result.total == 1 ? "1 note" : "\(result.total) notes")
                 ForEach(result.hits) { hit in
                     Button {

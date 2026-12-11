@@ -255,9 +255,14 @@ struct NoteMenu: View {
                 if let rename { Button("Rename…", systemImage: "pencil", action: rename) }
                 Button("Move to…", systemImage: "folder") { nav.sheet = .move(path) }
             }
-            Button(page.sharedID == nil ? "Share Link…" : "Public Link…", systemImage: "link") { nav.sheet = .shareLink(path) }
             ShareLink(item: SearchIndex.plainLines(page.body).joined(separator: "\n"), subject: Text(page.title)) {
                 Label("Share Text…", systemImage: "square.and.arrow.up")
+            }
+            if !page.locked || page.open {
+                let pdf = PDFMaker.note(page, store: store)
+                ShareLink(item: pdf, preview: SharePreview(page.title)) {
+                    Label("Share as PDF…", systemImage: "doc.richtext")
+                }
             }
             Divider()
             Button("Delete", systemImage: "trash", role: .destructive) {

@@ -27,7 +27,7 @@ struct Theme: Identifiable, Hashable {
               light: ThemeColors(background: 0xF3F3F5, panel: 0xFFFFFF, text: 0x101014, secondary: 0x86868B, link: 0x36568A, accent: 0x5B9BFF, divider: 0xD6D6DB)),
         Theme(name: "Paper",
               dark: ThemeColors(background: 0x101014, panel: 0x1B1B21, text: 0xECECEE, secondary: 0x8A8A92, link: 0x5B9BFF, accent: 0x5B9BFF, divider: 0x2F2F36),
-              light: ThemeColors(background: 0xF5F4F0, panel: 0xFFFFFF, text: 0x1C1C1E, secondary: 0x8A8A8E, link: 0x2563EB, accent: 0x2563EB, divider: 0xDDDCD7)),
+              light: ThemeColors(background: 0xF1E9D2, panel: 0xF7F1DF, text: 0x26231C, secondary: 0x726C5A, link: 0x2563EB, accent: 0x2563EB, divider: 0xDAD0B2)),
         // Close to the system colors, with a darker side panel.
         Theme(name: "Native",
               dark: ThemeColors(background: 0x1E1E1E, panel: 0x27292C, text: 0xDFDFDF, secondary: 0x98989D, link: 0x5B9BFF, accent: 0x5B9BFF, divider: 0x3D3D40),
@@ -135,6 +135,12 @@ enum Writing {
     static let correction = "correctSpelling"
     /// The day weekly notes are dated: 1 for Sunday, 2 for Monday.
     static let weekStart = "weekStart"
+    /// Whether a note opens ready for typing (the default) or for reading.
+    static let opensEditing = "opensEditing"
+    /// What happens to an audio or video file added to a note: "link" to the
+    /// original (the default), "copy" it into the note, or "ask" each time.
+    static let mediaPlacement = "mediaPlacement"
+    static var mediaPlacementNow: String { UserDefaults.standard.string(forKey: mediaPlacement) ?? "link" }
     /// Automatic correction starts as the Mac's keyboard settings have it.
     static var systemCorrects: Bool { NSSpellChecker.isAutomaticSpellingCorrectionEnabled }
 }
@@ -147,7 +153,10 @@ struct SettingsView: View {
     @AppStorage(Weekly.minutesKey) private var weeklyMinutes = Weekly.usualMinutes
     @AppStorage(Writing.weekStart) private var weekStart = 1
     @AppStorage(Writing.smartQuotes) private var smartQuotes = true
+    @AppStorage(Writing.opensEditing) private var opensEditing = true
+    @AppStorage(Writing.mediaPlacement) private var mediaPlacement = "link"
     @AppStorage(NoteFont.defaultKey) private var defaultFont = NoteFont.system.rawValue
+    @AppStorage(Page.defaultWideKey) private var defaultWide = false
     @AppStorage(Writing.spelling) private var spelling = true
     @AppStorage(Writing.correction) private var correction = Writing.systemCorrects
 
@@ -190,9 +199,22 @@ struct SettingsView: View {
                     }
                 }
                 Section("Writing") {
+                    Toggle("Open notes ready to edit", isOn: $opensEditing)
+                    Text("Off, notes open for reading; click Edit (⌘E) to change one.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Picker("Audio and video files", selection: $mediaPlacement) {
+                        Text("Link to the original").tag("link")
+                        Text("Copy into the note").tag("copy")
+                        Text("Ask each time").tag("ask")
+                    }
+                    Text("Linking uses no iCloud space and plays on this Mac only. Hold Option while adding to do the other one.")
+                        .font(.caption).foregroundStyle(.secondary)
                     Picker("Font for notes", selection: $defaultFont) {
                         ForEach(NoteFont.allCases) { Text($0.label).tag($0.rawValue) }
                     }
+                    Toggle("Wide layout for notes", isOn: $defaultWide)
+                    Text("A note can choose its own width from its menu.")
+                        .font(.caption).foregroundStyle(.secondary)
                     Toggle("Smart quotes", isOn: $smartQuotes)
                     Text("Quotes curl as you type, except in code and web addresses.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -247,7 +269,6 @@ struct SettingsView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 SafekeepingSettings()
-                PublicLinkSettings()
                 Section {
                     LabeledContent("Version", value: AppVersion.text)
                 }

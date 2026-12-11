@@ -192,6 +192,10 @@ struct PageBody: View {
             if let sub = store.pages[path] {
                 NoteRow(page: sub, title: title)
                     .padding(.vertical, -4)
+                    // Hold a row and drop it above or below another to change the order.
+                    .modifier(RowReorder(path: path, accent: palette.accent) { moved, below in
+                        nav.attempt { try store.moveSubNoteRow(page.path, row: moved, beside: path, below: below) }
+                    })
             } else {
                 Label("\(title) (missing)", systemImage: "doc").foregroundStyle(palette.secondary)
             }

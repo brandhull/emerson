@@ -338,7 +338,7 @@ private struct FolderGroup: View {
                 SidebarPage(path: path, palette: palette, selection: selection)
             }
         } label: {
-            SidebarLabel(title: folder.name, symbol: "folder", palette: palette, selected: selected)
+            SidebarLabel(title: folder.name, count: store.shownCount(folder), symbol: "folder", palette: palette, selected: selected)
                 // A click lists the folder's notes; another opens or shuts it.
                 .onTapGesture {
                     if selected, !NSEvent.modifierFlags.contains(.command) {
@@ -419,6 +419,7 @@ private struct SidebarPage: View {
 /// A row in regular weight with a blue icon.
 private struct SidebarLabel: View {
     let title: String
+    var count: Int? = nil           // a folder's notes, lighter than its name
     let symbol: String
     let palette: Palette
     let selected: Bool
@@ -432,13 +433,13 @@ private struct SidebarLabel: View {
                 .frame(width: 22)
             // The system picks the selected row's text color, which depends on
             // light or dark and on whether the window is in front.
-            Text(title).fontWeight(.regular)
+            (Text(title).fontWeight(.regular) + Text(count.map { " (\($0))" } ?? "").fontWeight(.light))
                 .foregroundStyle(selected ? AnyShapeStyle(.primary) : AnyShapeStyle(palette.text))
             Spacer(minLength: 0)
         }
         .font(.body)
         .lineLimit(1)
         .contentShape(Rectangle())
-        .help(title)
+        .help(title + (count.map { " (\($0))" } ?? ""))
     }
 }

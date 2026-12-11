@@ -147,6 +147,34 @@ enum TaskLines {
         }
     }
 
+    /// Finished tasks outside the Completed section that would move there: not
+    /// a step waiting under an open task, which stays until that task is done.
+    private static func sweepable(_ lines: [String]) -> [Entry] {
+        entries(lines).filter { $0.done && !$0.inCompleted && parentTask(lines, of: $0.line, done: false) == nil }
+    }
+
+    /// How many finished tasks (a task with its steps as one) sit outside Completed.
+    static func unsweptCount(_ lines: [String]) -> Int {
+        sweepable(lines).filter { parentTask(lines, of: $0.line, done: true) == nil }.count
+    }
+
+    /// Moves every finished task that is still out on the page, as when a note
+    /// comes in with its tasks already ticked, into Completed. Each keeps its
+    /// steps and gets the note of the heading it was under, so unchecking sends
+    /// it back. Answers how many moved.
+    @discardableResult
+    static func sweepFinished(_ lines: inout [String]) -> Int {
+        var moved = 0
+        // Each pass moves one, so there are no more passes than tasks.
+        for _ in entries(lines) {
+            guard let next = sweepable(lines).first(where: { parentTask(lines, of: $0.line, done: true) == nil })
+            else { break }
+            complete(&lines, next)
+            moved += 1
+        }
+        return moved
+    }
+
     private static func complete(_ lines: inout [String], _ entry: Entry) {
         let origin = heading(above: entry.line, in: lines) ?? ""
         let range = block(lines, at: entry.line)

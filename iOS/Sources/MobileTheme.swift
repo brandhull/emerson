@@ -28,7 +28,7 @@ struct Theme: Identifiable, Hashable {
               light: ThemeColors(background: 0xF3F3F5, panel: 0xFFFFFF, text: 0x101014, secondary: 0x75757A, link: 0x36568A, accent: 0x3F7FE0, divider: 0xD6D6DB)),
         Theme(name: "Paper",
               dark: ThemeColors(background: 0x101014, panel: 0x1B1B21, text: 0xECECEE, secondary: 0x8A8A92, link: 0x5B9BFF, accent: 0x5B9BFF, divider: 0x2F2F36),
-              light: ThemeColors(background: 0xF5F4F0, panel: 0xFFFFFF, text: 0x1C1C1E, secondary: 0x75757A, link: 0x2563EB, accent: 0x2563EB, divider: 0xDDDCD7)),
+              light: ThemeColors(background: 0xF1E9D2, panel: 0xF7F1DF, text: 0x26231C, secondary: 0x726C5A, link: 0x2563EB, accent: 0x2563EB, divider: 0xDAD0B2)),
         Theme(name: "Native",
               dark: ThemeColors(background: 0x1E1E1E, panel: 0x27292C, text: 0xDFDFDF, secondary: 0x98989D, link: 0x5B9BFF, accent: 0x5B9BFF, divider: 0x3D3D40),
               light: ThemeColors(background: 0xFFFFFF, panel: 0xECECEC, text: 0x262626, secondary: 0x737373, link: 0x2F6FD6, accent: 0x3F7FE0, divider: 0xD5D5D5)),

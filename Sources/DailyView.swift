@@ -14,65 +14,40 @@ struct DailyView: View {
     }
 
     @State private var focus = Day.today
-    @State private var pinned: Set<String> = []     // days asked for outside the usual run
-    @State private var earlier = 0                  // past notes shown
-    @State private var ahead = 14                   // days shown after today
     @State private var month = Day.month(Day.today)
-    @State private var jump: Jump?
     @State private var showsCalendar = false
-
-    private func days(_ today: String) -> [String] {
-        var all = Set(store.dailyDays.filter { $0 < today }.sorted().suffix(earlier))
-        all.formUnion((0...ahead).map { Day.adding($0, to: today) })
-        all.formUnion(pinned)
-        return all.sorted()
-    }
 
     var body: some View {
         let today = Day.today
-        let days = days(today)
-        let hidden = store.dailyDays.contains { $0 < today && !days.contains($0) }
         GeometryReader { space in
             let wide = space.size.width >= 760
             HStack(alignment: .top, spacing: 0) {
-                ScrollViewReader { scroll in
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 0) {
-                            // The room above is part of the top, so scrolling
-                            // there leaves the title where other titles are.
-                            header(wide: wide).padding(.top, TitlePlace.top).id("top")
-                            if hidden {
-                                pill("Show Previous Days", "clock.arrow.circlepath") { earlier += 7 }
-                                    .padding(.top, 12)
-                            }
-                            ForEach(days, id: \.self) { day in
-                                DayRow(day: day, today: today, focused: day == focus, palette: palette) { focus = day; month = Day.month(day) }
-                                    // Inside the id, so a day scrolled to has room above it.
-                                    .padding(.top, 12)
-                                    .id(day)
-                            }
-                            pill("Show More Days", "chevron.down") { ahead += 14 }.padding(.top, 12)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        // The room above is part of the top, so scrolling
+                        // there leaves the title where other titles are.
+                        header(wide: wide).padding(.top, TitlePlace.top)
+                        dayHeading(today: today).padding(.top, 18)
+                        DayRow(day: focus, today: today, focused: true, palette: palette, dashboard: true) {}
+                            .padding(.top, 14)
+                            .id(focus)
+                        // Wide, what is overdue, coming up and recent sits under the day,
+                        // and the month keeps the side column to itself.
+                        if wide {
+                            DailyAround(focus: focus, palette: palette) { go($0) }.padding(.top, 36)
                         }
-                        .frame(maxWidth: TitlePlace.column, alignment: .leading)
-                        // In from the left as far as a note's title is, with
-                        // or without the calendar alongside.
-                        .padding(.leading, TitlePlace.leading(in: space.size.width))
-                        .padding(.trailing, wide ? 28 : TitlePlace.margin)
-                        .padding(.bottom, 60)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .task(id: jump?.id) {
-                        guard let day = jump?.day else { return }
-                        // Let a newly listed day lay itself out first.
-                        try? await Task.sleep(for: .milliseconds(100))
-                        guard !Task.isCancelled else { return }
-                        let first = self.days(today).first == day
-                        withAnimation { scroll.scrollTo(first ? "top" : day, anchor: .top) }
-                    }
+                    .frame(maxWidth: TitlePlace.column, alignment: .leading)
+                    // In from the left as far as a note's title is, with
+                    // or without the rail alongside.
+                    .padding(.leading, TitlePlace.leading(in: space.size.width))
+                    .padding(.trailing, wide ? 28 : TitlePlace.margin)
+                    .padding(.bottom, 60)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if wide {
                     Rectangle().fill(palette.divider.opacity(0.5)).frame(width: 0.5)
-                    calendar.padding(16)
+                    DailyRail(month: $month, focus: focus, palette: palette) { go($0) }
                 }
             }
         }
@@ -85,20 +60,54 @@ struct DailyView: View {
         }
     }
 
-    private func go(_ day: String) {
-        if !days(Day.today).contains(day) { pinned.insert(day) }
-        focus = day
-        month = Day.month(day)
-        jump = Jump(day: day)
+    /// The day shown, in large type, with arrows to step to the day before or after.
+    private func dayHeading(today: String) -> some View {
+        let near = Day.label(focus, today: today)
+        return HStack(alignment: .firstTextBaseline, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(Day.format(focus, "EEEE"))
+                    .font(.system(size: 24, weight: .bold)).foregroundStyle(palette.text)
+                HStack(spacing: 6) {
+                    Text(Day.format(focus, "MMMM d, yyyy")).foregroundStyle(palette.secondary)
+                    // On today the word "Today" is up in the header, so it isn't said twice.
+                    if ["Tomorrow", "Yesterday"].contains(near) {
+                        Text(near).fontWeight(.semibold).foregroundStyle(palette.secondary)
+                    }
+                }
+                .font(.system(size: 13))
+            }
+            Spacer(minLength: 0)
+            step("chevron.left", "Previous day", -1)
+            step("chevron.right", "Next day", 1)
+        }
     }
 
-    private var calendar: some View {
-        MonthCalendar(month: $month, selected: focus, marked: store.dailyDays, palette: palette) { go($0) }
+    private func step(_ symbol: String, _ label: String, _ by: Int) -> some View {
+        Button { go(Day.adding(by, to: focus)) } label: {
+            Image(systemName: symbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(palette.secondary)
+                .frame(width: 28, height: 28)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(palette.faint))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    private func go(_ day: String) {
+        focus = day
+        month = Day.month(day)
     }
 
     private func header(wide: Bool) -> some View {
         TitleRow(title: "Daily Notes", palette: palette) {} trailing: {
-            pill("Today", "arrow.uturn.backward") { go(Day.today) }
+            if focus == Day.today {
+                // Already on today: just says so.
+                Text("Today").font(.system(size: 12, weight: .medium)).foregroundStyle(palette.secondary)
+                    .padding(.horizontal, 10).frame(height: 28)
+                    .accessibilityLabel("Showing today")
+            } else {
+                pill("Today", "arrow.uturn.backward") { go(Day.today) }
+            }
             if !wide {
                 pill("Calendar", "calendar") { showsCalendar = true }
                     .popover(isPresented: $showsCalendar, arrowEdge: .bottom) {
@@ -146,6 +155,7 @@ private struct DayRow: View {
     let today: String
     let focused: Bool
     let palette: Palette
+    var dashboard = false           // the one day shown large: no date card, no frame
     let select: () -> Void
     @State private var adding = false
     @State private var draft = ""
@@ -162,7 +172,7 @@ private struct DayRow: View {
         // Today and the chosen day stand out, and offer to take more.
         let open = day == today || focused
         HStack(alignment: .top, spacing: 16) {
-            Button(action: select) { dateCard }.buttonStyle(.plain)
+            if !dashboard { Button(action: select) { dateCard }.buttonStyle(.plain) }
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(showsAll ? tasks : Array(tasks.prefix(Self.limit))) { row($0) }
                 if tasks.count > Self.limit {
@@ -192,9 +202,9 @@ private struct DayRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .fixedSize(horizontal: false, vertical: true)
-        .padding(10)
+        .padding(dashboard ? 0 : 10)
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous)
-            .strokeBorder(open ? palette.border : .clear, lineWidth: 1))
+            .strokeBorder(open && !dashboard ? palette.border : .clear, lineWidth: 1))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
     }
@@ -283,7 +293,7 @@ private struct DayRow: View {
                 case .video(let video, let title):
                     VideoBlock(video: video, title: title, palette: palette)
                 case .file(let file):
-                    FileRow(file: file, page: note.path, palette: palette)
+                    PlayableFile(file: file, page: note.path, palette: palette)
                 case .picture(let picture):
                     PictureView(picture: picture, page: note.path, palette: palette)
                 }
@@ -329,6 +339,112 @@ private struct DayRow: View {
         Button(action: action) {
             Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(palette.secondary)
                 .padding(.vertical, 2).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Beside the day: the month to jump around in.
+private struct DailyRail: View {
+    @EnvironmentObject var store: NoteStore
+    @Binding var month: String
+    let focus: String
+    let palette: Palette
+    let pick: (String) -> Void
+
+    var body: some View {
+        ScrollView {
+            MonthCalendar(month: $month, selected: focus, marked: store.dailyDays, palette: palette) { pick($0) }
+                .padding(16)
+        }
+        .frame(width: 250)
+    }
+}
+
+/// Under the day: what is overdue and coming up, what was worked on lately,
+/// and what is waiting in the Inbox.
+private struct DailyAround: View {
+    @EnvironmentObject var store: NoteStore
+    @EnvironmentObject var window: WindowModel
+    let focus: String
+    let palette: Palette
+    let pick: (String) -> Void
+
+    var body: some View {
+        let today = Day.today
+        // Today's own list already holds what is overdue.
+        let late = focus == today ? [] : store.dueTasks.filter { $0.due < today }.sorted { $0.due < $1.due }
+        let soon = store.dueTasks.filter { $0.due > today && $0.due <= Day.adding(7, to: today) }
+            .sorted { ($0.due, $0.path, $0.index) < ($1.due, $1.path, $1.index) }
+        let recent = store.pages.values
+            .filter { $0.parent == nil && store.dailyDay(of: $0.path) == nil && !store.isTemplate($0.path) && !$0.unreadable }
+            .sorted { $0.modified > $1.modified }.prefix(6)
+        let inbox = store.pages.values.filter { $0.path.hasPrefix(store.root + "/Inbox/") && $0.parent == nil }.count
+        VStack(alignment: .leading, spacing: 22) {
+            if !late.isEmpty {
+                section("Overdue", count: late.count, tint: Color.red.opacity(0.85)) {
+                    ForEach(late.prefix(5)) { taskRow($0, today: today) }
+                    more(late.count - 5)
+                }
+            }
+            if !soon.isEmpty {
+                section("Coming Up", count: soon.count) {
+                    ForEach(soon.prefix(6)) { taskRow($0, today: today) }
+                    more(soon.count - 6)
+                }
+            }
+            if !recent.isEmpty {
+                section("Recent Notes", count: nil) {
+                    ForEach(Array(recent), id: \.path) { page in
+                        Button { window.openFromClick(page.path) } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "doc.text").font(.system(size: palette.size - 2)).foregroundStyle(palette.secondary)
+                                Text(page.title).lineLimit(1).font(.system(size: palette.size)).foregroundStyle(palette.text)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.vertical, 3).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            if inbox > 0 {
+                Button { window.open(store.root + "/Inbox") } label: {
+                    Label(inbox == 1 ? "1 note in Inbox to file" : "\(inbox) notes in Inbox to file", systemImage: "tray")
+                        .font(.system(size: palette.size - 1, weight: .medium)).foregroundStyle(palette.link)
+                        .padding(.vertical, 4).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func section<Content: View>(_ title: String, count: Int?, tint: Color? = nil,
+                                        @ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(title).font(.system(size: 12, weight: .semibold)).textCase(.uppercase)
+                    .foregroundStyle(tint ?? palette.secondary)
+                if let count { Text("\(count)").font(.system(size: 12)).foregroundStyle(palette.secondary) }
+            }
+            content()
+        }
+    }
+
+    @ViewBuilder private func more(_ extra: Int) -> some View {
+        if extra > 0 { Text("and \(extra) more").font(.system(size: palette.size - 2)).foregroundStyle(palette.secondary) }
+    }
+
+    private func taskRow(_ task: DueTask, today: String) -> some View {
+        Button { pick(task.due) } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(Day.label(task.due, today: today)).font(.system(size: palette.size - 2, weight: .medium))
+                    .foregroundStyle(palette.secondary).frame(width: 66, alignment: .leading)
+                Text(task.text).lineLimit(2).font(.system(size: palette.size)).foregroundStyle(palette.text)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 3).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }

@@ -50,6 +50,19 @@ enum Library {
             .map { root + "/" + $0 }
     }
 
+    /// Each folder's number of notes below it, for every note path given.
+    static func folderCounts<S: Sequence>(of paths: S, root: String) -> [String: Int] where S.Element == String {
+        var counts: [String: Int] = [:]
+        for path in paths {
+            var folder = PageMover.parent(path)
+            while folder.hasPrefix(root + "/") {
+                counts[folder, default: 0] += 1
+                folder = PageMover.parent(folder)
+            }
+        }
+        return counts
+    }
+
     /// The top folder and the ones Emerson finds by name.
     static func isFixed(_ folder: String, root: String) -> Bool {
         [root, root + "/Daily", root + "/Templates", bin(root)].contains(folder)
@@ -188,15 +201,24 @@ enum Library {
         return .written
     }
 
-    /// Makes an empty sub-page under `path` and returns the row that lists it.
-    /// The row is for the caller to put on the page.
-    static func newSubPage(_ typed: String, under path: String) throws -> String {
+    /// Makes the empty file of a sub-page under `path`, and returns where it is
+    /// and its title. Nothing is listed on the page.
+    static func makeSubPage(_ typed: String, under path: String) throws -> (file: String, title: String) {
         let title = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { throw LibraryError.emptyName }
         let folder = String(path.dropLast(3))
         try Coordinated.makeDirectory(folder, intermediate: true)
         let name = free(fileName(title), in: folder)
         try write(blank(titled: title), to: "\(folder)/\(name).md")
+        return ("\(folder)/\(name).md", title)
+    }
+
+    /// Makes an empty sub-page under `path` and returns the row that lists it.
+    /// The row is for the caller to put on the page.
+    static func newSubPage(_ typed: String, under path: String) throws -> String {
+        let (file, title) = try makeSubPage(typed, under: path)
+        let name = ((file as NSString).lastPathComponent as NSString).deletingPathExtension
+        let folder = String(path.dropLast(3))
         let label = title.replacingOccurrences(of: "[", with: "\\[").replacingOccurrences(of: "]", with: "\\]")
         return "[\(label)](\(PageMover.encoded((folder as NSString).lastPathComponent))/\(PageMover.encoded(name)).md)"
     }

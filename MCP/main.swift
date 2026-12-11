@@ -10,7 +10,10 @@ func notesFolder() -> String {
     let args = CommandLine.arguments
     if let i = args.firstIndex(of: "--notes"), i + 1 < args.count { return (args[i + 1] as NSString).standardizingPath }
     if let env = ProcessInfo.processInfo.environment["EMERSON_NOTES"], !env.isEmpty { return env }
-    if let chosen = UserDefaults(suiteName: MCPLink.bundleID)?.string(forKey: "notesFolder") { return chosen }
+    // Read straight from the app's settings: the server runs from inside the app's folder,
+    // where macOS refuses the app's own name as a UserDefaults suite.
+    if let chosen = CFPreferencesCopyAppValue("notesFolder" as CFString, MCPLink.bundleID as CFString) as? String,
+       !chosen.isEmpty { return chosen }
     // The Notes folder beside the app, as the app itself falls back to.
     let program = URL(fileURLWithPath: args[0]).resolvingSymlinksInPath()
     let app = program.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

@@ -80,12 +80,19 @@ def dicts_with_id(obj):
     return []
 
 
+def plain(name):
+    """A title Craft stored with bold marks (**Name**) without them."""
+    t = re.sub(r'^>\s*', '', name.strip())
+    m = re.fullmatch(r'(\*\*|__)(.+?)\1', t)
+    return m.group(2).strip() if m else t or name
+
+
 def name_of(d):
     for k in ('name', 'title'):
         if isinstance(d.get(k), str):
-            return d[k]
+            return plain(d[k])
     t = d.get('title')
-    return t.get('text') or t.get('markdown') or '' if isinstance(t, dict) else str(d.get('markdown', ''))
+    return plain(t.get('text') or t.get('markdown') or '') if isinstance(t, dict) else plain(str(d.get('markdown', '')))
 
 
 def folder_tree(raw):
@@ -114,6 +121,17 @@ def safe(title):
     t = title.replace('/', '-').replace(':', '-').strip().strip('.')
     t = re.sub(r'[\s\-]+$', '', t)
     return t or 'Untitled'
+
+
+def fix_bold_breaks(text):
+    """Craft hands over "**Heading\n**body" for a bold first line followed by plain text
+    (the closing marks sit at the start of the next line). Close the bold on its own line."""
+    lines = text.split('\n')
+    for i in range(len(lines) - 1):
+        if lines[i].startswith('**') and lines[i].count('**') % 2 == 1 and lines[i + 1].startswith('**'):
+            lines[i] += '**'
+            lines[i + 1] = lines[i + 1][2:]
+    return '\n'.join(lines)
 
 
 def zulu(stamp):
@@ -228,7 +246,7 @@ class Importer:
         if re.search(r'</?(highlight|comment|caption)[ >]', markdown):
             self.report.note('highlight, comment or caption markup dropped')
         markdown = re.sub(r'</?(?:highlight|comment|caption)[^>]*>', '', markdown)
-        return markdown
+        return fix_bold_breaks(markdown)
 
     def attach(self, note, name, url):
         """Keeps a copy of an image or file beside its note, as Emerson does."""

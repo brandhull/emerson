@@ -124,6 +124,8 @@ final class EditorController: NSObject, UITextViewDelegate, @preconcurrency NSLa
     private(set) var active = -1
     private var hidden = IndexSet()
     private var was: String
+    /// The note as it was when editing started, for Cancel.
+    private let began: String
     private var title: String
     private var trail: String?
     private let typeAtOnce: Bool
@@ -137,6 +139,7 @@ final class EditorController: NSObject, UITextViewDelegate, @preconcurrency NSLa
         self.palette = palette
         self.say = say
         was = page.body
+        began = page.body
         title = Day.shownTitle(page.title)
         trail = store.trail(of: page)
         self.typeAtOnce = typeAtOnce
@@ -189,6 +192,14 @@ final class EditorController: NSObject, UITextViewDelegate, @preconcurrency NSLa
         save()
     }
 
+    /// Puts the note back as it was when editing started.
+    func cancel() {
+        pending?.cancel()
+        guard let view else { return }
+        view.text = began
+        save()
+    }
+
     func save() {
         guard let view, let text = view.text, text != was, store.pages[path] != nil else { return }
         let before = was
@@ -227,6 +238,20 @@ final class EditorController: NSObject, UITextViewDelegate, @preconcurrency NSLa
     func textViewDidEndEditing(_ textView: UITextView) { focused = false; restyle(); save() }
 
     func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+        // On the empty line after a paragraph, Backspace takes the whole paragraph break, so the
+        // cursor returns to the paragraph's end (as on the Mac).
+        if text.isEmpty, range.length == 1, range.location >= 2, textView.markedTextRange == nil {
+            let ns = textView.text as NSString
+            let at = range.location + 1
+            if ns.character(at: range.location) == 10, ns.character(at: range.location - 1) == 10,
+               at == ns.length || ns.character(at: at) == 10,
+               let before = Markup.lines(textView.text, page: path).last(where: { NSMaxRange($0.range) <= range.location - 1 }),
+               before.kind == .paragraph, !before.isEmpty(in: ns), NSMaxRange(before.range) == range.location - 1 {
+                apply(Typing.Edit(range: NSRange(location: range.location - 1, length: 2), text: "",
+                                  selection: NSRange(location: range.location - 1, length: 0)))
+                return false
+            }
+        }
         guard text == "\n", textView.markedTextRange == nil else { return true }
         // With the "/" choices showing, Return takes the first.
         if let first = slashChoices().first {
@@ -362,7 +387,7 @@ final class EditorController: NSObject, UITextViewDelegate, @preconcurrency NSLa
         case .slash(let choice):
             guard let query = Slash.query(view.text, view.selectedRange, page: path) else { return }
             switch choice.action {
-            case .picture, .attach:
+            case .picture, .attach, .audio, .video:
                 // The line is cleared, and a chooser opens for what to add.
                 apply(Slash.edit(choice, replacing: query.range))
                 attachHandler?(choice.action == .picture)
@@ -377,6 +402,12 @@ final class EditorController: NSObject, UITextViewDelegate, @preconcurrency NSLa
             var target: (path: String, title: String)?
             switch choice {
             case .note(let note): target = (note.path, note.title)
+            case .createSub(let name):
+                // Inside this one; only the link goes on the page.
+                do {
+                    let made = try store.makeSubNote(name, under: path)
+                    target = (made, store.pages[made]?.title ?? name)
+                } catch { return say(error.localizedDescription) }
             case .create(let name):
                 // A new note goes beside this one, and you stay here.
                 do {
@@ -417,7 +448,7 @@ final class EditorController: NSObject, UITextViewDelegate, @preconcurrency NSLa
     /// What the "/" button offers.
     func choose(_ choice: Slash.Choice) {
         if choice.action == .subPage { return askSubNote() }
-        if choice.action == .picture || choice.action == .attach { return attachHandler?(choice.action == .picture) ?? () }
+        if [.picture, .attach, .audio, .video].contains(choice.action) { return attachHandler?(choice.action == .picture) ?? () }
         guard let line = cursorLine else { return }
         if line.isEmpty(in: view.text as NSString) {
             apply(Slash.edit(choice, replacing: line.range))
@@ -641,7 +672,7 @@ final class EditorController: NSObject, UITextViewDelegate, @preconcurrency NSLa
             }
             if line.kind == .divider { marks.append(line.range) }
             for mark in marks where NSMaxRange(mark) <= text.length {
-                if editing {
+                if editing && (mark == line.marker || line.kind == .divider || { if case .card = line.kind { return true }; return false }()) {
                     // A bullet's dash stays unseen: the dot is drawn there, on this line too.
                     let dot = mark == line.marker && line.kind == .bullet
                     storage.addAttribute(.foregroundColor, value: dot ? UIColor.clear : faint, range: mark)
@@ -950,7 +981,10 @@ final class DecoratedLayoutManager: NSLayoutManager {
                 case .file: "paperclip"
                 case .video: "play.rectangle"
                 }
-                let tile = CGRect(x: x, y: place.all.midY - body.pointSize, width: 28, height: body.pointSize * 2)
+                // The extra line height sits above the words, so the tile is
+                // centered on the words' own line, not the whole row.
+                let words = place.first.maxY - body.lineHeight / 2
+                let tile = CGRect(x: x, y: words - body.pointSize, width: 28, height: body.pointSize * 2)
                 ink.withAlphaComponent(0.08).setFill()
                 UIBezierPath(roundedRect: tile, cornerRadius: 5).fill()
                 symbol(name, at: tile.insetBy(dx: 6, dy: 6), color: quiet)
@@ -1148,6 +1182,7 @@ enum Offered: Equatable {
         case .slash(let choice): choice.title
         case .mention(.note(let note)): note.title
         case .mention(.create(let name)): "Create “\(name)”"
+        case .mention(.createSub(let name)): "Create “\(name)” as sub-note"
         }
     }
 
@@ -1156,6 +1191,7 @@ enum Offered: Equatable {
         case .slash(let choice): choice.symbol
         case .mention(.note): "doc.text"
         case .mention(.create): "plus"
+        case .mention(.createSub): "doc.badge.plus"
         }
     }
 }

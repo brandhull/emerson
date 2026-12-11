@@ -71,6 +71,38 @@ extension View {
 }
 
 /// Every note outside templates, to pick one from.
+/// Folders found by typing part of their name.
+struct FolderPicker: View {
+    @EnvironmentObject var store: NoteStore
+    @EnvironmentObject var look: Look
+    @Environment(\.dismiss) private var dismiss
+    @Binding var path: String
+    @State private var query = ""
+
+    var body: some View {
+        let words = query.trimmingCharacters(in: .whitespaces)
+        let folders: [Folder] = words.isEmpty ? store.tree.folders.filter { $0.name != "Templates" } : store.matchingFolders(words, limit: 30)
+        List {
+            ForEach(folders, id: \.path) { folder in
+                Button {
+                    path = folder.path
+                    dismiss()
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(folder.name).foregroundStyle(look.palette.text)
+                        Text(store.folderContext(of: folder)).font(Typo.footnote).foregroundStyle(look.palette.secondary)
+                    }
+                }
+                .listRowBackground(look.palette.panel)
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(look.palette.background.ignoresSafeArea())
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Find a folder")
+        .navigationTitle("Choose a Folder")
+    }
+}
+
 struct NotePicker: View {
     @EnvironmentObject var store: NoteStore
     @EnvironmentObject var look: Look
@@ -115,6 +147,8 @@ struct CaptureSheet: View {
     @EnvironmentObject var nav: Nav
     @Environment(\.dismiss) private var dismiss
     @State private var words = ""
+    @State private var task = false
+    @State private var due = ""
     @State private var place = Place.today
     @State private var folder = ""
     @State private var note: String?
@@ -125,12 +159,27 @@ struct CaptureSheet: View {
     var body: some View {
         let palette = look.palette
         let empty = words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && pictures.isEmpty
-        SheetFrame(title: "Reflection", confirm: "Save", ready: !empty && (place != .note || note != nil), action: send) {
+        let dueDay = due.trimmingCharacters(in: .whitespaces).isEmpty ? Day.today : QuickWords.day(from: due, today: Day.today)
+        SheetFrame(title: task ? "Task" : "Reflection", confirm: "Save",
+                   ready: task ? (!empty && dueDay != nil) : (!empty && (place != .note || note != nil)), action: send) {
             Section {
-                TextField("What's on your mind today?", text: $words, axis: .vertical)
-                    .lineLimit(3...12)
+                Picker("Kind", selection: $task) {
+                    Text("Note").tag(false)
+                    Text("Task").tag(true)
+                }
+                .pickerStyle(.segmented)
+                TextField(task ? "What needs doing?" : "What's on your mind today?", text: $words, axis: .vertical)
+                    .lineLimit(task ? 1...4 : 3...12)
                     .focused($typing)
-                if !pictures.isEmpty {
+                if task {
+                    TextField("Due (fri, in 3 days, dec 15)", text: $due)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Text(dueDay.flatMap { Day.date($0) }.map { "Goes in the note for \($0.formatted(.dateTime.weekday(.wide).month(.wide).day()))" }
+                         ?? "That isn't a date I can read.")
+                        .font(Typo.footnote)
+                        .foregroundStyle(dueDay == nil ? Color.red : look.palette.secondary)
+                }
+                if !pictures.isEmpty, !task {
                     ScrollView(.horizontal) {
                         HStack {
                             ForEach(Array(pictures.enumerated()), id: \.offset) { _, data in
@@ -142,10 +191,13 @@ struct CaptureSheet: View {
                         }
                     }
                 }
-                PhotosPicker(selection: $picked, maxSelectionCount: 6, matching: .images) {
-                    Label("Add Picture", systemImage: "photo")
+                if !task {
+                    PhotosPicker(selection: $picked, maxSelectionCount: 6, matching: .images) {
+                        Label("Add Picture", systemImage: "photo")
+                    }
                 }
             }
+            if !task {
             Section("Send to") {
                 ForEach(Place.allCases) { choice in
                     Button { place = choice } label: {
@@ -158,8 +210,10 @@ struct CaptureSheet: View {
                     .accessibilityAddTraits(place == choice ? .isSelected : [])
                 }
                 if place == .folder {
-                    Picker("Folder", selection: $folder) {
-                        ForEach(store.destinations.dropFirst(), id: \.path) { Text($0.name).tag($0.path) }
+                    NavigationLink {
+                        FolderPicker(path: $folder)
+                    } label: {
+                        LabeledContent("Folder", value: store.destinations.first { $0.path == folder }?.name ?? "Choose…")
                     }
                 }
                 if place == .note {
@@ -169,6 +223,7 @@ struct CaptureSheet: View {
                         LabeledContent("Note", value: note.flatMap { store.pages[$0]?.title } ?? "Choose…")
                     }
                 }
+            }
             }
         }
         .onAppear { if folder.isEmpty { folder = store.destinations.dropFirst().first?.path ?? store.root } }
@@ -189,6 +244,15 @@ struct CaptureSheet: View {
 
     private func send() {
         let text = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        if task {
+            let words = due.trimmingCharacters(in: .whitespaces)
+            guard let day = words.isEmpty ? Day.today : QuickWords.day(from: words, today: Day.today) else { return }
+            if nav.attempt({ try store.addTask(text.replacingOccurrences(of: "\n", with: " "), on: day) }) {
+                dismiss()
+                nav.say("Task added for \(Day.date(day)?.formatted(.dateTime.weekday(.wide).month().day()) ?? day)")
+            }
+            return
+        }
         let done = nav.attempt {
             let path: String
             var body = text.isEmpty ? [] : text.components(separatedBy: "\n")

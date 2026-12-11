@@ -620,6 +620,9 @@ struct TitleRow<Beside: View, Trailing: View>: View {
 enum TitlePlace {
     static let top: CGFloat = 28
     static let column: CGFloat = 690
+    /// A note set to the wide layout.
+    static let wideColumn: CGFloat = 1040
+    static func column(wide: Bool) -> CGFloat { wide ? wideColumn : column }
     static let margin: CGFloat = 40
     static func leading(in width: CGFloat) -> CGFloat { max(margin, (width - column) / 2) }
 }
@@ -688,8 +691,13 @@ struct PageContent: View {
     private var found: Found? { window.found.flatMap { $0.path == page.path ? $0 : nil } }
 
     /// The item holding the line search points at.
-    private func target(in items: [Item]) -> Int? {
+    private func target(in items: [Item], starts: [Int]) -> Int? {
         guard let found else { return nil }
+        // A block link names its line by a hidden mark.
+        if let block = found.block {
+            guard let line = BlockLinks.line(of: block, in: page.body.components(separatedBy: "\n")) else { return nil }
+            return starts.lastIndex { $0 <= line }
+        }
         let lines = items.enumerated().flatMap { i, item in
             SearchIndex.plainLines(item.words).map { (item: i, text: $0) }
         }
@@ -734,7 +742,7 @@ struct PageContent: View {
                 }
                 .padding(.top, 16)
             }
-            let target = target(in: items)
+            let target = target(in: items, starts: starts)
             if let listed {
                 NoteList(key: subFolder, notes: listed, palette: palette,
                          marked: target.flatMap { items[$0].subPagePath }) {}
@@ -744,7 +752,7 @@ struct PageContent: View {
                                                value: [items.count - 1: area.frame(in: .named(FileDrop.space))])
                     })
             } else {
-                rows(items, 0..<split, base: base, target: target)
+                rows(items, 0..<split, starts: starts, base: base, target: target)
             }
             if gathers {
                 let groups = store.gatheredTasks(for: page)
@@ -752,9 +760,9 @@ struct PageContent: View {
                 // Finished ones stay on the notes they were checked off on.
                 FinishedButton(page: page, palette: palette, folderWide: true).padding(.top, 10)
             }
-            if listed == nil { rows(items, split..<items.count, base: base, target: target) }
+            if listed == nil { rows(items, split..<items.count, starts: starts, base: base, target: target) }
         }
-        .frame(maxWidth: TitlePlace.column, alignment: .leading)
+        .frame(maxWidth: TitlePlace.column(wide: page.wide), alignment: .leading)
         .padding(.horizontal, TitlePlace.margin)
         .padding(.top, TitlePlace.top)
         .padding(.bottom, 60)
@@ -764,7 +772,7 @@ struct PageContent: View {
                     value: listed == nil ? gaps(items, starts)
                         : [DropGap(item: items.count, below: true, space: 12, spot: nil)])
         .task(id: found?.id) {
-            guard let id = found?.id, let target = target(in: items) else { return }
+            guard let id = found?.id, let target = target(in: items, starts: starts) else { return }
             // Let the page lay itself out before scrolling it.
             try? await Task.sleep(for: .milliseconds(100))
             guard !Task.isCancelled else { return }
@@ -797,7 +805,7 @@ struct PageContent: View {
         return result
     }
 
-    private func rows(_ items: [Item], _ range: Range<Int>, base: URL, target: Int?) -> some View {
+    private func rows(_ items: [Item], _ range: Range<Int>, starts: [Int], base: URL, target: Int?) -> some View {
         ForEach(range, id: \.self) { i in
             view(for: items[i], base: base)
                 // The row runs the full width, so the menu sits at its right end.
@@ -814,6 +822,13 @@ struct PageContent: View {
                     .fill(i == target ? palette.accent.opacity(0.14) : .clear)
                     .padding(.horizontal, -10).padding(.vertical, -3))
                 .id("item-\(i)")
+                .contextMenu {
+                    if case .block = items[i], starts.indices.contains(i) {
+                        Button("Copy Link to Block") { window.copyBlockLink(page.path, line: starts[i]) }
+                        Divider()
+                    }
+                    PageMenu(path: page.path)
+                }
                 .background(GeometryReader { area in
                     Color.clear.preference(key: DropFrames.self,
                                            value: [i: area.frame(in: .named(FileDrop.space))])
@@ -834,10 +849,14 @@ struct PageContent: View {
             Button { window.openFromClick(path) } label: { PageRow(path: path, title: title, palette: palette) }
                 .buttonStyle(.plain)
                 .contextMenu { PageMenu(path: path) }
+                // Drag a row above or below another to change the order.
+                .modifier(RowReorder(path: path, accent: palette.accent) { moved, below in
+                    window.moveSubNoteRow(in: page.path, row: moved, beside: path, below: below)
+                })
         case .video(let video, let title):
             VideoBlock(video: video, title: title, palette: palette)
         case .file(let file):
-            FileRow(file: file, page: page.path, palette: palette)
+            PlayableFile(file: file, page: page.path, palette: palette)
         case .picture(let picture):
             PictureView(picture: picture, page: page.path, palette: palette)
         }
@@ -920,6 +939,11 @@ struct FinishedMenu: View {
             .disabled(count == 0)
         Button("Delete Completed Tasks\(tail)") { window.clearCompleted(places.paths, archive: false, folder: places.folder) }
             .disabled(count == 0)
+        let sweeping = store.isTasksDocument(page)
+            ? store.pagesWithUnswept().filter { $0.path.hasPrefix(places.folder + "/") }.map(\.path) : [page.path]
+        let strays = sweeping.reduce(0) { $0 + TaskLines.unsweptCount((store.pages[$1]?.body ?? "").components(separatedBy: "\n")) }
+        Button("Move Finished Tasks to Completed\(tail)") { window.sweepFinished(sweeping) }
+            .disabled(strays == 0)
     }
 }
 
@@ -1039,6 +1063,19 @@ struct PageMenu: View {
                     Button { window.setFont(path, font) } label: {
                         if page.font == font { Label(font.label, systemImage: "checkmark") } else { Text(font.label) }
                     }
+                }
+            }
+            Menu("Width") {
+                let preferred = UserDefaults.standard.bool(forKey: Page.defaultWideKey)
+                Button { window.setWide(path, nil) } label: {
+                    let name = "Default (\(preferred ? "Wide" : "Usual"))"
+                    if page.wideChoice == nil { Label(name, systemImage: "checkmark") } else { Text(name) }
+                }
+                Button { window.setWide(path, false) } label: {
+                    if page.wideChoice == false { Label("Usual", systemImage: "checkmark") } else { Text("Usual") }
+                }
+                Button { window.setWide(path, true) } label: {
+                    if page.wideChoice == true { Label("Wide", systemImage: "checkmark") } else { Text("Wide") }
                 }
             }
             FinishedMenu(page: page)

@@ -7,6 +7,8 @@ enum Slash {
         case write(String, back: Int)   // text to put in, and how far back from its end the cursor goes
         case subPage
         case picture
+        case audio
+        case video
         case attach
     }
 
@@ -47,6 +49,10 @@ enum Slash {
                    action: .subPage),
             Choice(title: "Picture", symbol: "photo", shows: "", words: ["image", "photo", "screenshot"],
                    action: .picture),
+            Choice(title: "Audio", symbol: "waveform", shows: "", words: ["recording", "sound", "music", "voice", "memo", "mp3", "podcast"],
+                   action: .audio),
+            Choice(title: "Video", symbol: "play.rectangle", shows: "", words: ["movie", "clip", "film", "mov", "mp4"],
+                   action: .video),
             Choice(title: "Attach file", symbol: "paperclip", shows: "", words: ["file", "attachment"],
                    action: .attach),
         ]

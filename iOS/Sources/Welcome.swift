@@ -12,6 +12,7 @@ struct Welcome: View {
         VStack(alignment: .leading, spacing: 0) {
             Spacer(minLength: 0)
             Image(systemName: "leaf").font(.system(size: 44, weight: .light)).foregroundStyle(palette.accent)
+                .scaleEffect(x: -1, y: 1)
                 .padding(.bottom, 18)
             Text("Emerson").font(Typo.largeTitle.bold()).foregroundStyle(palette.text)
             switch session.stage {
@@ -31,15 +32,20 @@ struct Welcome: View {
                     ProgressView().padding(.top, 20)
                 }
             default:
-                Text("Choose the folder your notes are in. For the Mac and this device to share notes, pick the Emerson folder in iCloud Drive.")
+                Text("Emerson keeps your notes in its own folder in iCloud Drive, shared with your Mac and other devices. You can also pick a folder of your own.")
                     .font(Typo.body).foregroundStyle(palette.secondary).padding(.top, 8)
                     .fixedSize(horizontal: false, vertical: true)
-                Button { choosing = true } label: {
-                    Text("Choose Your Notes Folder").font(Typo.body.weight(.semibold)).foregroundStyle(.white)
+                Button { session.useContainer() } label: {
+                    Text("Use Emerson’s iCloud Folder").font(Typo.body.weight(.semibold)).foregroundStyle(.white)
                         .frame(maxWidth: .infinity, minHeight: 52)
                         .background(palette.accent, in: RoundedRectangle(cornerRadius: 14))
                 }
                 .buttonStyle(.plain).padding(.top, 28)
+                Button { choosing = true } label: {
+                    Text("Choose Another Folder").font(Typo.body.weight(.medium)).foregroundStyle(palette.accent)
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                }
+                .buttonStyle(.plain).padding(.top, 6)
                 Button { session.useInvented() } label: {
                     Text("Try It With Invented Notes").font(Typo.body.weight(.medium)).foregroundStyle(palette.accent)
                         .frame(maxWidth: .infinity, minHeight: 48)

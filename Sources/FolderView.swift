@@ -47,7 +47,7 @@ struct FolderView: View {
                      count > 0 || inside == 0 ? "\(count) note\(count == 1 ? "" : "s")" : nil]
             .compactMap { $0 }.joined(separator: ", ")
         return Button { window.openFromClick(sub.path) } label: {
-            FolderRow(name: sub.name, holds: holds, palette: palette)
+            FolderRow(name: sub.name, count: store.shownCount(sub), holds: holds, palette: palette)
         }
         .buttonStyle(.plain)
         .contextMenu { FolderMenu(path: sub.path) }
@@ -73,7 +73,8 @@ struct NoteList<First: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             headings
-            VStack(alignment: .leading, spacing: 14) {
+            // Lazy: a folder of hundreds of notes draws only the rows in view.
+            LazyVStack(alignment: .leading, spacing: 14) {
                 first
                 ForEach(notes) { page in row(page) }
             }
@@ -181,6 +182,7 @@ private struct DateHeading: View {
 
 private struct FolderRow: View {
     let name: String
+    var count: Int? = nil
     let holds: String
     let palette: Palette
     @State private var hovering = false
@@ -190,7 +192,8 @@ private struct FolderRow: View {
             Image(systemName: "folder").font(.system(size: 18)).foregroundStyle(palette.accent)
                 .frame(width: 28, height: 36)
             VStack(alignment: .leading, spacing: 3) {
-                Text(name).font(.system(size: palette.size - 0.5, weight: .semibold)).foregroundStyle(palette.text)
+                (Text(name).fontWeight(.semibold) + Text(count.map { " (\($0))" } ?? "").fontWeight(.light))
+                    .font(.system(size: palette.size - 0.5)).foregroundStyle(palette.text)
                 Text(holds).font(.system(size: palette.size - 2)).foregroundStyle(palette.secondary)
             }
             .lineLimit(1)

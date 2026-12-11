@@ -26,13 +26,20 @@ struct FileRow: View {
         HStack(spacing: 4) {
             Button { NSWorkspace.shared.open(file.url) } label: {
                 HStack(spacing: 9) {
-                    Image(nsImage: NSWorkspace.shared.icon(forFile: file.url.path))
-                        .resizable().frame(width: 32, height: 32)
-                        .opacity(exists ? 1 : 0.4)
-                        .frame(width: 28)
+                    if exists {
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: file.url.path))
+                            .resizable().frame(width: 32, height: 32)
+                            .frame(width: 28)
+                    } else {
+                        // The file is gone: a red mark where its picture was.
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 15)).foregroundStyle(.red)
+                            .frame(width: 28, height: 32)
+                            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.red.opacity(0.14)))
+                    }
                     VStack(alignment: .leading, spacing: 3) {
                         Text(file.name).font(.system(size: palette.size - 0.5, weight: .semibold)).foregroundStyle(palette.text)
-                        Text(detail).font(.system(size: palette.size - 2)).foregroundStyle(palette.secondary)
+                        Text(detail).font(.system(size: palette.size - 2)).foregroundStyle(exists ? palette.secondary : Color.red)
                     }
                     .lineLimit(1)
                     Spacer(minLength: 0)

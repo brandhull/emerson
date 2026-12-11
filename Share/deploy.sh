@@ -19,9 +19,21 @@ aws --profile "$PROFILE" --region "$REGION" cloudformation deploy --stack-name "
   --template-file template.json --capabilities CAPABILITY_IAM \
   --parameter-overrides PublishToken="$TOKEN"
 echo
-aws --profile "$PROFILE" --region "$REGION" cloudformation describe-stacks --stack-name "$STACK" \
-  --query 'Stacks[0].Outputs[].[OutputKey,OutputValue]' --output text
-echo "Secret      $TOKEN"
+out() {
+  aws --profile "$PROFILE" --region "$REGION" cloudformation describe-stacks --stack-name "$STACK" \
+    --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text
+}
+BASE=$(out PageBase)
+PUBLISH=$(out PublishUrl)
+# The one thing to paste into Emerson's Settings (Mac, iPhone and iPad): the same
+# "emerson-share:" text the app reads, made of the two addresses and the secret.
+CODE="emerson-share:$(printf '{"publish":"%s","base":"%s","token":"%s"}' "$PUBLISH" "$BASE" "$TOKEN" | base64 | tr -d '\n')"
+echo "Pages open at   $BASE"
+echo "Publishing at   $PUBLISH"
 echo
-echo "Keep the secret: it lets anyone publish pages to your bucket. Re-run with"
-echo "EMERSON_PUBLISH_TOKEN=<it> to update without changing it."
+echo "Setup code (paste it into Emerson > Settings > Public links, on each device):"
+echo
+echo "$CODE"
+echo
+echo "Keep the code: it holds the secret that lets anyone publish pages to your bucket."
+echo "Re-run with EMERSON_PUBLISH_TOKEN=<the secret> to update without changing it."

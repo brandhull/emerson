@@ -2,6 +2,7 @@ import SwiftUI
 import AppKit
 import Combine
 import QuickLook
+import UniformTypeIdentifiers
 
 /// One tab: the pages visited in it, and where we are among them.
 struct Tab: Identifiable, Equatable {
@@ -16,6 +17,8 @@ struct Found: Equatable {
     let id = UUID()
     var path: String
     var words: [String]
+    /// A paragraph or item picked out by a block link instead of by words.
+    var block: String? = nil
 }
 
 /// A day the Daily Notes view has been asked to show.
@@ -192,10 +195,10 @@ final class WindowModel: ObservableObject {
         open(Self.daily, newTab: newTab)
     }
 
-    func open(_ path: String, newTab: Bool = false, finding words: [String] = []) {
+    func open(_ path: String, newTab: Bool = false, finding words: [String] = [], block: String? = nil) {
         guard exists(path) else { return }
         if store?.pages[path] != nil { store?.noteOpened(path) }
-        found = words.isEmpty ? nil : Found(path: path, words: words)
+        found = words.isEmpty && block == nil ? nil : Found(path: path, words: words, block: block)
         if !newTab, let i = currentIndex {
             guard tabs[i].path != path else { return }
             tabs[i].history = Array(tabs[i].history.prefix(tabs[i].index + 1)) + [path]
@@ -204,6 +207,10 @@ final class WindowModel: ObservableObject {
             let tab = Tab(history: [path])
             tabs.insert(tab, at: currentIndex.map { $0 + 1 } ?? tabs.count)
             selected = tab.id
+        }
+        // Notes open ready for typing, unless that is turned off.
+        if UserDefaults.standard.object(forKey: Writing.opensEditing) as? Bool ?? true {
+            editing = store?.pages[path].map { !$0.unreadable && (!$0.locked || $0.open) } ?? false
         }
     }
 
@@ -330,18 +337,112 @@ final class WindowModel: ObservableObject {
     }
 
     /// Asks for files to keep with a note, or to link to.
-    func chooseFiles(for path: String?, linking: Bool, pictures: Bool = false, at spot: Attachments.Spot? = nil) {
+    func chooseFiles(for path: String?, linking: Bool, pictures: Bool = false, only kinds: [UTType]? = nil,
+                     askingHow: Bool = false, at spot: Attachments.Spot? = nil) {
         guard let path, store?.pages[path] != nil else { return }
         let chooser = NSOpenPanel()
         chooser.allowsMultipleSelection = true
         chooser.canChooseDirectories = false
-        if pictures { chooser.allowedContentTypes = [.image] }
+        if let kinds { chooser.allowedContentTypes = kinds } else if pictures { chooser.allowedContentTypes = [.image] }
         chooser.prompt = linking ? "Link" : pictures ? "Add" : "Attach"
         chooser.message = linking ? "Link to the original. The link works on this Mac only."
+            : askingHow ? (Writing.mediaPlacementNow == "copy" ? "A copy is kept with the note. Hold Option while pressing Open to link instead."
+                           : Writing.mediaPlacementNow == "ask" ? "You will be asked whether to copy or link."
+                           : "Linked to the original; it plays on this Mac only. Hold Option while pressing Open to copy it into the note instead.")
             : "A copy is kept with the note."
         chooser.begin { [weak self] answer in
             guard answer == .OK else { return }
-            MainActor.assumeIsolated { self?.attach(chooser.urls, to: path, linking: linking, at: spot) }
+            MainActor.assumeIsolated {
+                if askingHow {
+                    // Hold Option while pressing Open for the other choice.
+                    self?.dropMedia(chooser.urls, to: path, option: NSEvent.modifierFlags.contains(.option), at: spot)
+                } else {
+                    self?.attach(chooser.urls, to: path, linking: linking, at: spot)
+                }
+            }
+        }
+    }
+
+    /// Asks whether a chosen recording or video is copied into the note or linked
+    /// to where it is. Nil if cancelled. Big files default to linking.
+    private func askCopyOrLink(_ urls: [URL]) -> Bool? {
+        let bytes = urls.reduce(Int64(0)) { total, url in
+            total + Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        }
+        let big = bytes > Self.bigFile
+        let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        let alert = NSAlert()
+        alert.messageText = urls.count == 1 ? "Copy “\(urls[0].lastPathComponent)” into the note, or link to it?" : "Copy these \(urls.count) files into the note, or link to them?"
+        alert.informativeText = "\(size). A copy is kept with the note, syncs to your other devices and uses iCloud space. "
+            + "A link uses no space and plays on this Mac only. If you move or delete the original, the note shows it as missing."
+        let copy = alert.addButton(withTitle: "Copy into Note")
+        let link = alert.addButton(withTitle: "Link to Original")
+        alert.addButton(withTitle: "Cancel")
+        // The one that suits the size is what Return chooses.
+        (big ? link : copy).keyEquivalent = "\r"
+        (big ? copy : link).keyEquivalent = ""
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: return false
+        case .alertSecondButtonReturn: return true
+        default: return nil
+        }
+    }
+
+    /// Larger than this, linking is suggested over copying.
+    static let bigFile: Int64 = 100_000_000
+
+    /// Puts a link to one block of a note on the clipboard, giving the block a
+    /// hidden mark in its file if it has none.
+    func copyBlockLink(_ path: String, line: Int) {
+        guard let store, let page = store.pages[path] else { return }
+        guard let noteID = page.noteID else {
+            notice = Notice(text: "This note has no ID yet, so it can't be linked to.")
+            return
+        }
+        do {
+            guard let block = try store.blockID(in: path, bodyLine: line) else {
+                notice = Notice(text: "A code block can't be linked to. Link to the line above it.")
+                return
+            }
+            let pasteboard = NSPasteboard.general
+            pasteboard.clearContents()
+            // Labelled with the block's own opening words, not the note's name.
+            let body = page.body.components(separatedBy: "\n")
+            let words = body.indices.contains(line)
+                ? BlockLinks.label(from: body[line...BlockLinks.lastLine(of: line, in: body)].joined(separator: "\n")) : ""
+            pasteboard.setString(BlockLinks.link(noteID: noteID, title: words.isEmpty ? page.title : words, block: block), forType: .string)
+            notice = Notice(text: "Link copied. Paste it into any note.")
+        } catch {
+            notice = Notice(text: error.localizedDescription)
+        }
+    }
+
+    /// Files dropped or chosen by "/": audio and video follow the setting (link
+    /// by default; Option does the other one), anything else is copied, or
+    /// linked with Option.
+    func dropMedia(_ files: [URL], to path: String, option: Bool, at spot: Attachments.Spot? = nil) {
+        var copies: [URL] = [], links: [URL] = []
+        let media = files.filter { Media.playable($0) != nil }
+        var mediaLinks: Bool?
+        if !media.isEmpty {
+            switch Writing.mediaPlacementNow {
+            case "copy": mediaLinks = option
+            case "ask":
+                guard let how = askCopyOrLink(media) else { return }
+                mediaLinks = how
+            default: mediaLinks = !option
+            }
+        }
+        for file in files {
+            if Media.playable(file) != nil { if mediaLinks == true { links.append(file) } else { copies.append(file) } }
+            else if option { links.append(file) } else { copies.append(file) }
+        }
+        if !copies.isEmpty, !links.isEmpty {
+            // Two steps, so Undo takes them back one at a time.
+            attach(copies, to: path, linking: false, at: spot)
+            attach(links, to: path, linking: true, at: spot)
+        } else {
+            attach(files, to: path, linking: !links.isEmpty, at: spot)
         }
     }
 
@@ -365,7 +466,7 @@ final class WindowModel: ObservableObject {
         let rest = url.pathComponents.dropFirst().first
         switch action {
         case "note":
-            if let page = store.page(withID: url.lastPathComponent) { open(page.path) }
+            if let page = store.page(withID: url.lastPathComponent) { open(page.path, block: BlockLinks.block(in: url)) }
         case "daily":
             openDaily(on: rest.flatMap { Day.date($0) != nil ? $0 : nil })
         case "tasks": openTasks()
@@ -399,6 +500,31 @@ final class WindowModel: ObservableObject {
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
     }
 
+    /// Writes the note as one self-contained web page (pictures inside, sub-notes
+    /// below it) wherever the person says, and opens it in the browser.
+    func saveAsWebPage(_ path: String?) {
+        guard let store, let path, let page = store.pages[path] else { return }
+        guard !page.locked || page.open else { notice = Notice(text: "Unlock this private note first."); return }
+        store.saveOpenEditors()
+        func source(_ p: String) -> Export.Source? {
+            store.pages[p].flatMap { $0.locked && !$0.open ? nil : Export.Source(path: $0.path, title: $0.title, body: $0.body) }
+        }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.html]
+        panel.nameFieldStringValue = page.title.replacingOccurrences(of: "/", with: "-") + ".html"
+        panel.message = "Saves the note as one web page that opens in any browser."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let html = WebPage.html(Export.Source(path: page.path, title: page.title, body: page.body),
+                                includeSubNotes: true, picture: { WebShare.picture($0) }, subPage: source,
+                                serif: page.shownFont == .serif, theme: WebShare.theme)
+        do {
+            try html.write(to: url, atomically: true, encoding: .utf8)
+            NSWorkspace.shared.open(url)
+        } catch {
+            notice = Notice(text: "The web page wasn't saved: \(error.localizedDescription)")
+        }
+    }
+
     // MARK: Editing
 
     func toggleEditing() {
@@ -429,6 +555,14 @@ final class WindowModel: ObservableObject {
         guard let editor, editor.path == path, let store else { return }
         editor.save()
         editor.insertRow(try store.newSubPage(title, under: path))
+    }
+
+    /// Audio or a video into the note on screen: at the cursor while writing,
+    /// otherwise at the end.
+    func addMedia(audio: Bool) {
+        guard let path = current, store?.pages[path] != nil else { return }
+        if editing, let editor { editor.addMedia(audio: audio); return }
+        chooseFiles(for: path, linking: false, only: audio ? [.audio] : [.movie], askingHow: true)
     }
 
     func findInNote() {
@@ -561,6 +695,11 @@ final class WindowModel: ObservableObject {
         }
     }
 
+    /// Moves a sub-note's row to where another's is (dragged in a note's page).
+    func moveSubNoteRow(in path: String, row: String, beside other: String, below: Bool) {
+        make("Move Sub-note") { try $0.moveSubNoteRow(path, row: row, beside: other, below: below) }
+    }
+
     func toggleStar(_ path: String) {
         make(store?.pages[path]?.starred == true ? "Remove Star" : "Star") { try $0.toggleStar(path) }
     }
@@ -642,6 +781,10 @@ final class WindowModel: ObservableObject {
         make("Change Font") { try $0.setFont(path, font) }
     }
 
+    func setWide(_ path: String, _ wide: Bool?) {
+        make("Change Width") { try $0.setWide(path, wide) }
+    }
+
     // MARK: Finished tasks
 
     /// Takes finished tasks off a note, or off every note a Tasks note gathers
@@ -658,6 +801,34 @@ final class WindowModel: ObservableObject {
              saying: (archive ? "Archived " : "Deleted ") + words) {
             try $0.clearCompleted(on: paths, archive: archive, into: folder).change
         }
+    }
+
+    /// Moves finished tasks lying out on these notes under their Completed sections.
+    func sweepFinished(_ paths: [String]) {
+        guard let store else { return }
+        let count = paths.reduce(0) { total, path in
+            total + TaskLines.unsweptCount((store.pages[path]?.body ?? "").components(separatedBy: "\n"))
+        }
+        guard count > 0 else { return notice = Notice(text: "No finished tasks out of place there.") }
+        editing = false
+        let words = count == 1 ? "1 finished task" : "\(count) finished tasks"
+        make("Move Finished Tasks", saying: "Moved \(words) to Completed") {
+            try $0.sweepFinished(on: paths).change
+        }
+    }
+
+    /// The same for every note, after asking, since it touches so many.
+    func sweepFinishedEverywhere() {
+        guard let store else { return }
+        let paths = store.pagesWithUnswept().map(\.path)
+        guard !paths.isEmpty else { return notice = Notice(text: "No finished tasks out of place.") }
+        let alert = NSAlert()
+        alert.messageText = "Move finished tasks to Completed in \(paths.count) notes?"
+        alert.informativeText = "Each finished task that is still out in a note moves under that note's Completed section. Undo puts every note back."
+        alert.addButton(withTitle: "Move Them")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        sweepFinished(paths)
     }
 
     /// Deletes archived tasks: one day's, those older than some days, or all.
@@ -916,6 +1087,7 @@ private struct WindowWidth: NSViewRepresentable {
 
 struct RootView: View {
     @AppStorage(NoteFont.defaultKey) private var defaultFont = NoteFont.system.rawValue   // redraws when Settings changes it
+    @AppStorage(Page.defaultWideKey) private var defaultWide = false
     @EnvironmentObject var store: NoteStore
     @EnvironmentObject var look: Look
     @Environment(\.colorScheme) private var scheme
@@ -959,7 +1131,7 @@ struct RootView: View {
                     // Files dragged from Finder are kept with the note;
                     // holding Option links to the originals instead.
                     .modifier(FileDrop(palette: palette) { files, spot, linking in
-                        window.attach(files, to: page.path, linking: linking, at: spot)
+                        window.dropMedia(files, to: page.path, option: linking, at: spot)
                     })
                     .id("\(window.selected?.uuidString ?? "")\(page.path)")
                 } else if let folder = window.current.flatMap({ store.folder(at: $0) }) {
@@ -1230,6 +1402,7 @@ struct EmersonCommands: Commands {
             Button("Delete Note") { window?.delete(window?.current) }
             Button("New Folder…") { window?.showNewFolder() }.keyboardShortcut("n", modifiers: [.command, .option])
             Button("Recently Deleted…") { window?.showDeleted() }
+            Button("Move Finished Tasks to Completed in All Notes…") { window?.sweepFinishedEverywhere() }
             Button("Show in Finder") { window?.showInFinder(window?.current) }
             Button("Earlier Versions…") { window?.showVersions(window?.current) }
             if store.dailyEnabled {
@@ -1237,11 +1410,19 @@ struct EmersonCommands: Commands {
             }
             Divider()
             Button("Share Note…") { window?.showShare(window?.current) }
+            Button("Save as Web Page…") { window?.saveAsWebPage(window?.current) }
             Button("Claude Access…") { window?.panel = .claude }
             Button("Add to Calendar…") { window?.showCalendar(window?.current) }
             Button("Attach File…") { window?.chooseFiles(for: window?.current, linking: false) }
                 .keyboardShortcut("a", modifiers: [.command, .option])
+            Button("Add Audio…") { window?.addMedia(audio: true) }
+                .keyboardShortcut("u", modifiers: [.command, .option])
+            Button("Add Video…") { window?.addMedia(audio: false) }
+                .keyboardShortcut("v", modifiers: [.command, .option])
             Button("Link to Original File…") { window?.chooseFiles(for: window?.current, linking: true) }
+        }
+        CommandGroup(after: .appSettings) {
+            Button("Quick Capture Settings…") { QuickCapture.shared.showSettings() }
         }
         CommandGroup(after: .pasteboard) {
             Divider()
@@ -1267,7 +1448,7 @@ struct EmersonCommands: Commands {
 @main
 struct EmersonApp: App {
     @StateObject private var store: NoteStore
-    @StateObject private var look = Look()
+    @StateObject private var look: Look
     @StateObject private var safekeeping: Safekeeping
     @StateObject private var claude = ApprovalCenter()
 
@@ -1281,7 +1462,11 @@ struct EmersonApp: App {
         let notes = NoteStore(root: Safekeeping.notesFolder(usual: usual))
         _store = StateObject(wrappedValue: notes)
         _safekeeping = StateObject(wrappedValue: Safekeeping(store: notes, usual: usual))
+        let looks = Look()
+        _look = StateObject(wrappedValue: looks)
         NSWindow.allowsAutomaticWindowTabbing = false
+        // The menu bar item and the shortcuts that work from any app.
+        DispatchQueue.main.async { QuickCapture.shared.start(store: notes, look: looks) }
     }
 
     var body: some Scene {

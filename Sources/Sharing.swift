@@ -255,8 +255,7 @@ struct SharePanel: View {
                         .buttonStyle(.borderedProminent)
                         .background(AnchorView(anchor: anchor))
                 }
-                Rectangle().fill(palette.border).frame(height: 0.5)
-                PublicLinkSection(palette: palette, path: path)
+                // Public links are set aside for now (see PLAN.md): PublicLinkSection is kept, not shown.
             }
             .padding(18)
         }

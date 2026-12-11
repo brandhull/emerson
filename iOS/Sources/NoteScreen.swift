@@ -37,8 +37,17 @@ struct NoteScreen: View {
         .toolbar {
             if let page = store.pages[path], !page.unreadable {
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    if editing, !page.locked || page.open {
+                        Button("Cancel") { EditorController.current?.cancel(); typeAtOnce = false; editing = false }
+                    }
                     if !page.locked || page.open {
                         Button(editing ? "Done" : "Edit") { typeAtOnce = false; editing.toggle() }.fontWeight(editing ? .semibold : .regular)
+                    }
+                    // A wide window: Edit, New Note, New Folder, Reflection, then More.
+                    if nav.wide {
+                        Button("New Note", systemImage: "plus") { nav.sheet = .newNote(folder: nil, template: nil) }
+                        NewFolderButton()
+                        Button("Reflection", systemImage: "square.and.pencil") { nav.sheet = .capture }
                     }
                     Menu("More", systemImage: "ellipsis") {
                         NoteMenu(path: path,

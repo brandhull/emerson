@@ -1,58 +1,136 @@
 import SwiftUI
 
-/// Where the app opens: a week to pick a day from, a line to capture into, the
-/// day's tasks and note, then the days coming up.
+/// Where the app opens: the day picked, large, with arrows to step a day at a
+/// time, its tasks and note, then the month, what is overdue and coming up, and
+/// the notes worked on lately. A wide window puts those beside the day.
 struct DailyScreen: View {
     @EnvironmentObject var store: NoteStore
     @EnvironmentObject var look: Look
     @EnvironmentObject var nav: Nav
-    /// How many earlier weeks (with notes) are showing; one more each time.
-    @State private var earlier = 0
-    @AppStorage(Writing.weekStart) private var weekStart = 1
 
     var body: some View {
         let day = nav.day
-        Column {
-            ScreenTitle(title: "Daily", gear: true) {
-                if day != Day.today { QuietButton(title: "Today", symbol: "arrow.uturn.backward") { nav.day = Day.today } }
-            }
-            CalendarStrip()
-            DaySection(day: day, focus: true)
-            let weeks = pastWeeks(before: day)
-            ForEach(Array(weeks.prefix(earlier)), id: \.start) { week in
-                GroupLabel(words: "Week of " + Day.format(week.start, "MMM d")).padding(.top, 26)
-                ForEach(week.days, id: \.self) { DaySection(day: $0, focus: false) }
-            }
-            let earlierButtons = Group {
-                if earlier < weeks.count {
-                    QuietButton(title: earlier == 0 ? "Show Earlier Days" : "Show Another Week",
-                                symbol: "clock.arrow.circlepath") { earlier += 1 }
+        if nav.wide {
+            HStack(alignment: .top, spacing: 0) {
+                Column {
+                    ScreenTitle(title: "Daily", gear: true) { TodayMark(day: day) }
+                    DayHeading(day: day)
+                    DaySection(day: day, focus: true, heading: false)
+                    // Wide, what is overdue, coming up and recent sits under the day.
+                    DailySide(day: day, showsMonth: false).padding(.top, 28)
                 }
-                if earlier > 0 {
-                    QuietButton(title: "Hide", symbol: "eye.slash") { earlier = 0 }
+                Rectangle().fill(look.palette.divider.opacity(0.5)).frame(width: 0.5)
+                ScrollView {
+                    CalendarStrip(monthOnly: true).padding(20)
                 }
-                QuietButton(title: "Jump to Date…", symbol: "calendar") { nav.sheet = .jump }
+                .frame(width: 330)
             }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 20) { earlierButtons }
-                VStack(alignment: .leading, spacing: 0) { earlierButtons }
+        } else {
+            Column {
+                ScreenTitle(title: "Daily", gear: true) { TodayMark(day: day) }
+                DayHeading(day: day)
+                DaySection(day: day, focus: true, heading: false)
+                DailySide(day: day).padding(.top, 8)
             }
-            .lineLimit(1)
-            .padding(.top, 20)
         }
     }
+}
 
-    /// Earlier days with a note, gathered by week, the latest week first.
-    /// Weeks with no note are skipped.
-    private func pastWeeks(before day: String) -> [(start: String, days: [String])] {
-        let days = store.dailyDays.filter { $0 < day }.sorted(by: >)
-        var weeks: [(start: String, days: [String])] = []
-        for d in days {
-            let start = Day.weekStart(d, on: weekStart)
-            if weeks.last?.start == start { weeks[weeks.count - 1].days.append(d) }
-            else { weeks.append((start, [d])) }
+/// In the title row: the word "Today" when today is shown, else the way back to it.
+struct TodayMark: View {
+    @EnvironmentObject var look: Look
+    @EnvironmentObject var nav: Nav
+    let day: String
+
+    var body: some View {
+        if day == Day.today {
+            Text("Today").font(Typo.subheadline.weight(.medium)).foregroundStyle(look.palette.secondary)
+                .accessibilityLabel("Showing today")
+        } else {
+            QuietButton(title: "Today", symbol: "arrow.uturn.backward") { nav.day = Day.today }
         }
-        return weeks
+    }
+}
+
+/// The day picked, in large type, with arrows to the day before and after.
+struct DayHeading: View {
+    @EnvironmentObject var look: Look
+    @EnvironmentObject var nav: Nav
+    let day: String
+
+    var body: some View {
+        let palette = look.palette
+        let today = Day.today
+        let near = Day.label(day, today: today)
+        HStack(alignment: .center, spacing: 6) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(Day.format(day, "EEEE")).font(Typo.title2.weight(.bold)).foregroundStyle(palette.text)
+                HStack(spacing: 6) {
+                    Text(Day.format(day, "MMMM d, yyyy")).foregroundStyle(palette.secondary)
+                    // On today the word "Today" is up in the title row, so it isn't said twice.
+                    if ["Tomorrow", "Yesterday"].contains(near) {
+                        Text(near).fontWeight(.semibold).foregroundStyle(palette.secondary)
+                    }
+                }
+                .font(Typo.subheadline)
+            }
+            Spacer(minLength: 0)
+            arrow("chevron.left", "Previous day", -1)
+            arrow("chevron.right", "Next day", 1)
+        }
+        .padding(.top, 6).padding(.bottom, 14)
+    }
+
+    private func arrow(_ symbol: String, _ label: String, _ by: Int) -> some View {
+        Button { nav.day = Day.adding(by, to: day) } label: {
+            Image(systemName: symbol).font(Typo.subheadline.weight(.semibold)).foregroundStyle(look.palette.secondary)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+}
+
+/// Under the day (or beside it): the month, overdue and coming-up tasks, recent notes, the Inbox.
+struct DailySide: View {
+    @EnvironmentObject var store: NoteStore
+    @EnvironmentObject var look: Look
+    @EnvironmentObject var nav: Nav
+    let day: String
+    var showsMonth = true
+
+    var body: some View {
+        let palette = look.palette
+        let today = Day.today
+        // Today's own list already holds what is overdue.
+        let late = day == today ? [] : store.dueTasks.filter { $0.due < today }.sorted { $0.due < $1.due }
+        let soon = store.dueTasks.filter { $0.due > today && $0.due <= Day.adding(7, to: today) && $0.due != day }
+            .sorted { ($0.due, $0.path, $0.index) < ($1.due, $1.path, $1.index) }
+        let recent = store.pages.values
+            .filter { $0.parent == nil && store.dailyDay(of: $0.path) == nil && !store.isTemplate($0.path) && !$0.unreadable }
+            .sorted { $0.modified > $1.modified }.prefix(6)
+        let inbox = store.pages.values.filter { $0.path.hasPrefix(store.root + "/Inbox/") && $0.parent == nil }.count
+        VStack(alignment: .leading, spacing: 0) {
+            if showsMonth { CalendarStrip(monthOnly: true) }
+            if !late.isEmpty {
+                GroupLabel(words: "Overdue (\(late.count))")
+                ForEach(late.prefix(6)) { TaskRow(path: $0.path, index: $0.index, text: $0.text, due: $0.due) }
+            }
+            if !soon.isEmpty {
+                GroupLabel(words: "Coming Up")
+                ForEach(soon.prefix(8)) { TaskRow(path: $0.path, index: $0.index, text: $0.text, due: $0.due) }
+            }
+            if !recent.isEmpty {
+                GroupLabel(words: "Recent Notes")
+                ForEach(Array(recent), id: \.path) { NoteRow(page: $0) }
+            }
+            if inbox > 0 {
+                QuietButton(title: inbox == 1 ? "1 note in Inbox to file" : "\(inbox) notes in Inbox to file", symbol: "tray") {
+                    nav.open(.folder(store.root + "/Inbox"))
+                }
+                .padding(.top, 18)
+            }
+        }
     }
 }
 
@@ -64,14 +142,16 @@ struct DaySection: View {
     let day: String
     /// The day picked, which can be written in from here.
     let focus: Bool
+    /// Whether it carries its own heading (not on Daily, which has one above).
+    var heading = true
 
     var body: some View {
         let palette = look.palette
         let note = store.dailyNote(day)
         let tasks = Agenda.tasks(store.dueTasks, on: day, today: Day.today, except: note?.path)
         VStack(alignment: .leading, spacing: 0) {
-            Rectangle().fill(palette.divider.opacity(0.5)).frame(height: 1).padding(.top, 26)
-            Button {
+            if heading { Rectangle().fill(palette.divider.opacity(0.5)).frame(height: 1).padding(.top, 26) }
+            if heading { Button {
                 nav.open(note.map { .note($0.path) } ?? .day(day))
             } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -84,7 +164,7 @@ struct DaySection: View {
                 .padding(.top, 18).padding(.bottom, 8)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plain) }
             ForEach(tasks) { task in
                 TaskRow(path: task.path, index: task.index, text: task.text,
                         due: task.due == day ? nil : task.due)
@@ -160,12 +240,15 @@ struct CaptureLine: View {
 
 /// A week across, which opens out to its month.
 struct CalendarStrip: View {
+    /// Always the whole month, with no way to fold it to a week.
+    var monthOnly = false
     @EnvironmentObject var store: NoteStore
     @EnvironmentObject var look: Look
     @EnvironmentObject var nav: Nav
     @AppStorage(Writing.weekStart) private var weekStart = 1
-    @State private var expanded = UserDefaults.standard.bool(forKey: "month")
+    @State private var folded = UserDefaults.standard.bool(forKey: "month")
     @State private var month = ""
+    private var expanded: Bool { monthOnly || folded }
 
     var body: some View {
         let palette = look.palette
@@ -175,16 +258,17 @@ struct CalendarStrip: View {
         VStack(spacing: 8) {
             HStack(spacing: 0) {
                 Button {
-                    withAnimation(.snappy) { month = Day.month(nav.day); expanded.toggle() }
+                    withAnimation(.snappy) { month = Day.month(nav.day); folded.toggle() }
                 } label: {
                     HStack(spacing: 6) {
                         Text(Day.monthName(expanded ? shown : Day.month(nav.day))).font(Typo.subheadline.weight(.semibold))
-                        Image(systemName: expanded ? "chevron.up" : "chevron.down").imageScale(.small)
+                        if !monthOnly { Image(systemName: expanded ? "chevron.up" : "chevron.down").imageScale(.small) }
                     }
                     .foregroundStyle(palette.secondary)
                     .frame(minHeight: 36).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .disabled(monthOnly)
                 .accessibilityLabel(expanded ? "Show one week" : "Show the month")
                 Spacer()
                 arrow("chevron.left", "Earlier", -1, shown)

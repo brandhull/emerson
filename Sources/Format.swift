@@ -242,6 +242,11 @@ enum Format {
     /// Makes the selected words a link, or points an existing one elsewhere.
     static func link(_ address: String, _ text: String, _ selection: NSRange, page path: String) -> Typing.Edit? {
         var target = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A whole markdown link, such as one copied for a block, gives its address.
+        if let whole = target.range(of: #"^!?\[.*\]\((\S+?)\)$"#, options: .regularExpression),
+           let inner = target[whole].range(of: #"(?<=\]\()\S+?(?=\)$)"#, options: .regularExpression) {
+            target = String(target[whole][inner])
+        }
         guard !target.isEmpty else { return nil }
         if target.hasPrefix("www.") { target = "https://" + target }
         else if target.contains("@"), !target.contains(":"), !target.contains("/") { target = "mailto:" + target }

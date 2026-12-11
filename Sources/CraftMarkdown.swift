@@ -54,6 +54,10 @@ public enum CraftMarkdown {
         // True while the previous line belonged to a list item or quote that
         // a following plain line continues (CommonMark "lazy continuation").
         var canContinue = false
+        var afterListItem = false
+        func matchesListItem(_ b: Block) -> Bool {
+            switch b { case .bullet, .numbered: return true; default: return false }
+        }
 
         func flushParagraph() {
             guard !paragraph.isEmpty else { return }
@@ -81,16 +85,30 @@ public enum CraftMarkdown {
         let lines = source.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
         var index = 0
         while index < lines.count {
-            let line = lines[index]
+            // A block's hidden link mark is not part of its words.
+            let line = lines[index].contains("<!-- block:")
+                ? lines[index].replacingOccurrences(of: #"[ \t]*<!--[ \t]*block:[ \t]*[A-Za-z0-9]{4,12}[ \t]*-->"#, with: "", options: .regularExpression)
+                : lines[index]
             start = index
             index += 1
             let trimmed = line.trimmingCharacters(in: .whitespaces)
 
             if trimmed.isEmpty {
                 flushParagraph()
+                if canContinue, let last = blocks.last, matchesListItem(last) { afterListItem = true }
                 canContinue = false
                 continue
             }
+
+            // An indented paragraph after a blank line belongs to the list item
+            // above it (as Craft's child text does), so a numbered list goes on
+            // counting past it.
+            if afterListItem, paragraph.isEmpty, line.hasPrefix("  ") || line.hasPrefix("\t"),
+               !matches(trimmed, #"^([-*+]|\d+[.)])\s"#), !matches(trimmed, #"^(#{1,4}\s|>|```)"#) {
+                canContinue = true
+                if continueLast(with: trimmed) { afterListItem = false; canContinue = true; continue }
+            }
+            afterListItem = false
 
             if trimmed.hasPrefix("```") {
                 flushParagraph()

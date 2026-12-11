@@ -27,6 +27,11 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleURLName</key><string>Emerson note</string>
 <key>CFBundleURLSchemes</key><array><string>emerson</string></array>
 </dict></array>
+<key>NSUbiquitousContainers</key><dict><key>iCloud.com.brandonhull.emerson</key><dict>
+<key>NSUbiquitousContainerIsDocumentScopePublic</key><true/>
+<key>NSUbiquitousContainerName</key><string>Emerson</string>
+<key>NSUbiquitousContainerSupportedFolderLevels</key><string>Any</string>
+</dict></dict>
 </dict></plist>
 PLIST
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" -c "Set :CFBundleVersion $BUILD" "$APP/Contents/Info.plist"
@@ -42,6 +47,12 @@ xcrun swiftc -O -target arm64-apple-macos14.0 MCP/main.swift Sources/MCPLink.swi
 IDENTITY="${EMERSON_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk '/Apple Development/ {print $2; exit}')}"
 IDENTITY="${IDENTITY:--}"
 codesign --force --sign "$IDENTITY" "$APP/Contents/MacOS/emerson-mcp"
-codesign --force --sign "$IDENTITY" "$APP"
+if [ -f Mac/emerson.provisionprofile ]; then
+  # With the signing profile from `sh Mac/profile.sh`, the app may use its iCloud container.
+  cp Mac/emerson.provisionprofile "$APP/Contents/embedded.provisionprofile"
+  codesign --force --sign "$IDENTITY" --entitlements Mac/Emerson.entitlements "$APP"
+else
+  codesign --force --sign "$IDENTITY" "$APP"
+fi
 touch "$APP" # so Finder and the Dock notice a changed icon
 echo "Built $APP"

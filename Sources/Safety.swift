@@ -48,6 +48,29 @@ enum Backups {
         return formatter
     }()
 
+    /// The room the backups in `folder` take, as best the disk lets us tell:
+    /// a file that is the same in several backups (same place, size and time
+    /// last changed) is a clone sharing its data, so it counts once. At most
+    /// that, since the notes themselves may share it too. `listed` is what
+    /// Finder would add up.
+    static func room(in folder: String) -> (real: Int64, listed: Int64) {
+        var real: Int64 = 0, listed: Int64 = 0
+        var seen = Set<String>()
+        for backup in list(in: folder) {
+            let base = folder + "/" + backup.name
+            guard let walk = files.enumerator(atPath: base) else { continue }
+            for case let name as String in walk {
+                guard let attributes = try? files.attributesOfItem(atPath: base + "/" + name),
+                      attributes[.type] as? FileAttributeType == .typeRegular else { continue }
+                let size = (attributes[.size] as? NSNumber)?.int64Value ?? 0
+                listed += size
+                let changed = Int((attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)
+                if seen.insert("\(name)|\(size)|\(changed)").inserted { real += size }
+            }
+        }
+        return (real, listed)
+    }
+
     /// The backups in `folder`, oldest first. Anything not named as one is
     /// left out, and so never deleted.
     static func list(in folder: String) -> [(name: String, date: Date)] {

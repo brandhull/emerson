@@ -793,6 +793,7 @@ expect(slash("and/|or") == nil && slash("and/or|") == nil && slash("- /|") == ni
 expect(slash("/he|ad") == nil && slash("```\n/|\n```") == nil && slash("https://x.com|") == nil && slash("/usr/local|") == nil, "not in code or addresses")
 expect(slash("- a\n  /|") == nil && slash("/ x|") == nil, "not in a list line or before a space")
 expect(names("").count == Slash.choices.count && names("zzz").isEmpty, "all or none")
+expect(names("audio") == ["Audio"] && names("rec") == ["Audio"] && names("vid") == ["Video"] && names("mov") == ["Video"] && names("att") == ["Attach file"], "audio and video are offered")
 expect(names("head") == ["Heading 1", "Heading 2", "Heading 3", "Heading 4"] && names("Headline") == names("head"), "headline: \(names("head"))")
 expect(names("heading 2") == ["Heading 2"] && names("h3") == ["Heading 3"] && names("heading4") == ["Heading 4"], "one heading")
 expect(names("todo") == ["Task"] && names("page") == ["New sub-note"] && names("list") == ["Bulleted list", "Numbered list"], "other words: \(names("list"))")
@@ -897,6 +898,7 @@ func linked(_ s: String, _ to: String) -> String? { let (t, r) = selected(s); re
 expect(linked("see «this» now", " https://x.com/a b(1) ") == "see [«this»](https://x.com/a%20b%281%29) now", "link: \(linked("see «this» now", " https://x.com/a b(1) ").debugDescription)")
 expect(linked("«site»", "www.x.com") == "[«site»](https://www.x.com)" && linked("«me»", "a@b.com") == "[«me»](mailto:a@b.com)", "web and mail")
 expect(linked("[«old»](x.md)", "y.md") == "[«old»](y.md)", "points a link elsewhere")
+expect(linked("see «this» now", "[BBB Outreach](emerson://note/AB-12#block-k3x9qa)") == "see [«this»](emerson://note/AB-12#block-k3x9qa) now", "a pasted whole link gives its address")
 expect(linked("«a ]b»", "x.md") == "[«a \\]b»](x.md)" && linked("«a»", "  ") == nil, "brackets in the words")
 let (kept, over) = selected("see [«the site»](https://x.com) now")
 expect(shown(kept, Format.unlink(kept, over, page: notePath)) == "see «the site» now", "unlink: \(shown(kept, Format.unlink(kept, over, page: notePath)).debugDescription)")
@@ -929,6 +931,11 @@ expect(straight("run `ls |") && straight("```\nx = |\n```") && straight("see [si
 var quoted = SearchIndex()
 quoted.update([SearchNote(path: "/n/Q.md", title: "Q", context: "", body: "She called it \u{201C}the plan\u{201D} and \u{2018}ours\u{2019}", date: "", isTemplate: false)])
 expect(quoted.search("\"the").total == 1 && quoted.search("'ours'").total == 1, "search sees curly quotes as straight")
+var dayIndex = SearchIndex()
+dayIndex.update([SearchNote(path: "/n/Daily/2026-03-14.md", title: "2026-03-14", context: "", body: "x", date: "", isTemplate: false),
+              SearchNote(path: "/n/Daily/2026-03-15.md", title: "2026-03-15", context: "", body: "y", date: "", isTemplate: false)])
+expect(dayIndex.search("march 14").hits.map(\.path) == ["/n/Daily/2026-03-14.md"], "daily note found by \"march 14\"")
+expect(dayIndex.search("Saturday mar 14 2026").total == 1 && dayIndex.search("2026-03-15").total == 1, "daily note found by weekday and by its date")
 
 // Saving keeps the header, and never writes over a change made elsewhere.
 let desk = work + "-editor"
@@ -972,12 +979,12 @@ expect(at("```\n@a|\n```") == nil && at("`@a|`") == nil && at("[x](y@z|)") == ni
 expect(at("@[x|") == nil && at("@one two] |") == nil && at("# Plan @ro|") == "ro" && at("@Sunday\u{2019}s|") == "Sunday\u{2019}s", "plain names only")
 let shelfNotes = ["Budget", "Weekly budget review", "Rebudgeting", "Budget 2026", "Café list"].map { Mention.Note(path: "/n/\($0).md", title: $0) }
 func offered(_ typed: String) -> [String] {
-    Mention.choices(typed, among: shelfNotes).map { if case .note(let n) = $0 { n.title } else if case .create(let t) = $0 { "+" + t } else { "" } }
+    Mention.choices(typed, among: shelfNotes).map { if case .note(let n) = $0 { n.title } else if case .create(let t) = $0 { "+" + t } else if case .createSub(let t) = $0 { "↳" + t } else { "" } }
 }
 expect(offered("") == shelfNotes.map(\.title), "nothing typed lists them")
 expect(offered("budget") == ["Budget", "Budget 2026", "Weekly budget review", "Rebudgeting"], "best first, and no second of the same name: \(offered("budget"))")
-expect(offered("bud rev") == ["Weekly budget review", "+bud rev"] && offered("cafe") == ["Café list", "+cafe"], "all words, any accent: \(offered("bud rev"))")
-expect(offered("zzz ") == ["+zzz"] && offered("said hi to the team").isEmpty, "make one, unless it is only writing")
+expect(offered("bud rev") == ["Weekly budget review", "+bud rev", "↳bud rev"] && offered("cafe") == ["Café list", "+cafe", "↳cafe"], "all words, any accent: \(offered("bud rev"))")
+expect(offered("zzz ") == ["+zzz", "↳zzz"] && offered("said hi to the team").isEmpty, "make one, unless it is only writing")
 expect(Mention.choices("a", among: (0..<30).map { Mention.Note(path: "/\($0)", title: "a\($0)") }).count == Mention.most, "no more than fit")
 expect(Mention.preselected(Mention.choices("zzz", among: shelfNotes), typed: "zzz") == 0 && Mention.preselected(Mention.choices("sam ran", among: shelfNotes), typed: "sam ran") == nil && Mention.preselected(Mention.choices("bud rev", among: shelfNotes), typed: "bud rev") == 0 && Mention.preselected([], typed: "") == nil, "what Return takes")
 let mention = Mention.link(to: "/n/Church/A [1] (x).md", title: "A [1] (x)", from: "/n/Work/Page.md")
@@ -1504,3 +1511,129 @@ do {
 }
 print("\(checks) checks, \(failures) failures")
 exit(failures == 0 ? 0 : 1)
+
+// An indented paragraph under a numbered item doesn't restart the count.
+do {
+    let blocks = CraftMarkdown.parse("1. One\n\n  About one\n\n2. Two\n\n  About two\n\n3. Three")
+    let nums = CraftMarkdown.numbering(for: blocks).compactMap { $0 }
+    expect(nums == [1, 2, 3], "numbered items count on past their indented text: \(nums)")
+}
+
+// Folder note counts include sub-folders.
+do {
+    let counts = Library.folderCounts(of: ["/r/A/one.md", "/r/A/B/two.md", "/r/A/B/three.md", "/r/C/four.md", "/r/top.md"], root: "/r")
+    expect(counts["/r/A"] == 3 && counts["/r/A/B"] == 2 && counts["/r/C"] == 1, "folder counts \(counts)")
+    expect(counts["/r"] == nil && counts["/r/D"] == nil, "no count for the top or an empty folder")
+}
+
+// Links to one block.
+do {
+    var lines = ["First line", "second line", "", "- item", "", "# Heading", "```", "code", "```"]
+    var n = 0
+    let made: () -> String = { n += 1; return "ab12c\(n)" }
+    let first = BlockLinks.ensureID(in: &lines, at: 0, made: made)
+    expect(first == "ab12c1" && lines[1] == "second line <!-- block: ab12c1 -->" && lines[0] == "First line",
+           "a paragraph's mark goes on its last line: \(lines)")
+    expect(BlockLinks.ensureID(in: &lines, at: 0, made: made) == "ab12c1", "a marked block keeps its id")
+    expect(BlockLinks.ensureID(in: &lines, at: 3, made: made) == "ab12c2" && lines[3] == "- item <!-- block: ab12c2 -->", "an item has its own mark")
+    expect(BlockLinks.ensureID(in: &lines, at: 5, made: made) == "ab12c3", "a heading too")
+    expect(BlockLinks.ensureID(in: &lines, at: 6, made: made) == nil, "not a code block")
+    let para = ["", "First line", "second line", "third", "", "- item", "  more of it", "## Head"]
+    expect(BlockLinks.start(of: 3, in: para) == 1, "a click in a paragraph's last line finds its first")
+    expect(BlockLinks.start(of: 2, in: para) == 1, "and its middle")
+    expect(BlockLinks.start(of: 6, in: para) == 5, "an indented line belongs to its item")
+    expect(BlockLinks.start(of: 7, in: para) == 7, "a heading starts itself")
+    expect(Media.playable(URL(fileURLWithPath: "/x/Call.M4A")) == .audio && Media.playable(URL(fileURLWithPath: "/x/a.mov")) == .video
+           && Media.playable(URL(fileURLWithPath: "/x/a.webm")) == nil && Media.playable(URL(fileURLWithPath: "/x/a.pdf")) == nil, "what plays")
+    expect(Media.clock(0) == "0:00" && Media.clock(247.9) == "4:07" && Media.clock(3729) == "1:02:09" && Media.clock(-1) == "0:00", "clock")
+    expect(BlockLinks.label(from: "## **BBB** Outreach <!-- block: ab12c1 -->") == "BBB Outreach", "a label has no marks")
+    expect(BlockLinks.label(from: "- [ ] Call [Sam](x.md) today") == "Call Sam today", "or task and link marks")
+    expect(BlockLinks.label(from: String(repeating: "word ", count: 40)).hasSuffix("…"), "a long label is cut at a word")
+    expect(BlockLinks.ensureID(in: &lines, at: 2, made: made) == nil, "not an empty line")
+    expect(BlockLinks.line(of: "ab12c2", in: lines) == 3 && BlockLinks.line(of: "zzzzzz", in: lines) == nil, "the line holding a mark")
+    expect(BlockLinks.stripped(lines[1]) == "second line", "the mark is not part of the words")
+    expect(CraftMarkdown.parse(lines.joined(separator: "\n")).first == .paragraph("First line\nsecond line"), "reading ignores the mark")
+    let link = BlockLinks.link(noteID: "ID-1", title: "Plans [x]", block: "ab12c2")
+    expect(link == #"[Plans \[x\]](emerson://note/ID-1#block-ab12c2)"#, "link text \(link)")
+    expect(BlockLinks.block(in: URL(string: "emerson://note/ID-1#block-ab12c2")!) == "ab12c2"
+           && BlockLinks.block(in: URL(string: "emerson://note/ID-1")!) == nil
+           && BlockLinks.block(in: URL(string: "emerson://note/ID-1#other")!) == nil, "the block a link names")
+}
+do {
+    let root = NSTemporaryDirectory() + "room-\(UUID().uuidString)"
+    let notes = root + "/n", copies = root + "/c"
+    try! FileManager.default.createDirectory(atPath: notes, withIntermediateDirectories: true)
+    try! String(repeating: "a", count: 1000).write(toFile: notes + "/A.md", atomically: true, encoding: .utf8)
+    try! String(repeating: "b", count: 500).write(toFile: notes + "/B.md", atomically: true, encoding: .utf8)
+    _ = try! Backups.make(of: notes, in: copies, now: Date(timeIntervalSince1970: 1_800_000_000))
+    _ = try! Backups.make(of: notes, in: copies, now: Date(timeIntervalSince1970: 1_800_100_000))
+    let two = Backups.room(in: copies)
+    expect(two.listed == 3000 && two.real == 1500, "room: a second copy of the same notes is counted once (\(two))")
+    try? FileManager.default.removeItem(atPath: root)
+}
+
+// A link to something that is not a web page (a browser extension) stays a link.
+do {
+    let odd = Markup.lines("[Dashlane](chrome-extension://abcdef/popup.html)\n[Claude](https://claude.ai)", page: notePath)
+    var found = 0
+    for line in odd { for span in line.spans { if case .link = span.style { found += 1 } } }
+    expect(found == 2, "extension and web links both read as links (\(found))")
+}
+
+// Return inside a link leaves its markdown whole.
+for start in ["see [he|re](https://x.com/a) end", "see [here](https://x.|com/a) end", "see [here|](https://x.com/a) end"] {
+    let got = enter(start) ?? ""
+    expect(got.hasPrefix("see [here](https://x.com/a)\n"), "Return inside a link goes after it: \(got.debugDescription)")
+}
+expect((enter("see |[here](https://x.com/a)") ?? "").hasPrefix("see \n"), "Return before a link splits ahead of it")
+expect((enter("see [here](https://x.com/a)| end") ?? "").hasPrefix("see [here](https://x.com/a)\n"), "Return just after a link")
+
+// Sweeping finished tasks that came in already ticked.
+do {
+    var lines = ["---", "title: \"T\"", "---", "", "## Now", "- [ ] open", "- [x] done one", "  - [x] its step", "- [ ] open two", "  - [x] step under open", "", "## Later", "- [x] done two", "", "#### Completed", "", "- [x] old <!-- from: Now -->"]
+    expect(TaskLines.unsweptCount(lines) == 2, "two finished tasks out of place (\(TaskLines.unsweptCount(lines)))")
+    let moved = TaskLines.sweepFinished(&lines)
+    expect(moved == 2, "sweep moved two (\(moved))")
+    let text = lines.joined(separator: "\n")
+    expect(text.contains("  - [x] step under open"), "a step under an open task stays")
+    expect(lines.firstIndex { $0.contains("done one") }! > lines.firstIndex(of: "#### Completed")!, "first goes under Completed")
+    expect(text.contains("- [x] done one <!-- from: Now -->") && text.contains("- [x] done two <!-- from: Later -->"), "each notes where it was")
+    expect(TaskLines.unsweptCount(lines) == 0, "nothing left out")
+    // Unchecking sends one back to its heading.
+    let back = TaskLines.entries(lines).first { $0.text.contains("done two") }!
+    TaskLines.toggle(&lines, index: back.index)
+    let at = lines.firstIndex { $0.contains("done two") }!
+    expect(at < lines.firstIndex(of: "#### Completed")! || !lines.contains("#### Completed"), "unchecking sends it back")
+    var again = lines
+    expect(TaskLines.sweepFinished(&again) == 0 && again == lines, "sweeping twice changes nothing")
+    var none = ["# x", "- [ ] a"]
+    expect(TaskLines.sweepFinished(&none) == 0, "nothing to sweep")
+}
+
+// Due dates typed in plain words (2026-12-09 is a Wednesday).
+do {
+    let t = "2026-12-09"
+    func q(_ w: String) -> String? { QuickWords.day(from: w, today: t) }
+    expect(q("today") == t && q("Tomorrow") == "2026-12-10" && q("tmrw") == "2026-12-10", "today and tomorrow")
+    expect(q("fri") == "2026-12-11" && q("Friday") == "2026-12-11" && q("next fri") == "2026-12-11", "the coming Friday")
+    expect(q("wed") == "2026-12-16" && q("mon") == "2026-12-14", "today's weekday means next week; Monday")
+    expect(q("next week") == "2026-12-14" && q("next month") == "2027-01-01", "next week and month")
+    expect(q("in 3 days") == "2026-12-12" && q("2 weeks") == "2026-12-23" && q("3d") == "2026-12-12" && q("1w") == "2026-12-16", "counted days")
+    expect(q("dec 15") == "2026-12-15" && q("December 15th") == "2026-12-15" && q("15 dec") == "2026-12-15", "month and day")
+    expect(q("dec 1") == "2027-12-01" && q("jan 5") == "2027-01-05" && q("dec 9") == "2026-12-09", "a date passed is next year's; today counts")
+    expect(q("12/15") == "2026-12-15" && q("12/15/27") == "2027-12-15" && q("2026-12-20") == "2026-12-20", "numbers")
+    expect(q("dec 15, 2027") == "2027-12-15", "with a year")
+    expect(q("feb 30") == nil && q("blah") == nil && q("") == nil && q("13/40") == nil, "nonsense is nothing")
+    expect(QuickWords.title(from: "Call the bank about the card\nmore") == "Call the bank about the card", "title from the first line")
+    expect(QuickWords.title(from: "- [ ] buy milk") == "buy milk" && QuickWords.title(from: "  ") == "Untitled", "title cleans marks")
+    expect(QuickWords.title(from: String(repeating: "word ", count: 30)).hasSuffix("…"), "a long title is cut")
+}
+
+// A clip: a picture and the line saying where it came from, ahead of Completed.
+do {
+    var lines = ["---", "id: X", "title: \"Clips\"", "---", "", "First", "", "#### Completed", "- [x] done"]
+    TaskLines.appendParagraph(["![Clip](Clips/_files/Clip.png)", "", "*From [Page](https://a.b)*"], to: &lines)
+    let at = lines.firstIndex(of: "![Clip](Clips/_files/Clip.png)")!
+    expect(at < lines.firstIndex(of: "#### Completed")! && lines[at + 2] == "*From [Page](https://a.b)*", "a clip goes above Completed with its source under it")
+    expect(lines.first == "---" && lines.contains("First"), "the rest of the note is left alone")
+}

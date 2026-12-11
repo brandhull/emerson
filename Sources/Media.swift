@@ -27,6 +27,27 @@ enum Media {
         var isRemote: Bool { !url.isFileURL }
     }
 
+    /// What a file plays as, when macOS can play it where it stands.
+    enum Playable { case audio, video }
+
+    private static let audioEndings: Set<String> = ["mp3", "m4a", "aac", "wav", "aif", "aiff", "caf", "flac"]
+    private static let videoEndings: Set<String> = ["mp4", "mov", "m4v"]
+
+    static func playable(_ url: URL) -> Playable? {
+        let ending = url.pathExtension.lowercased()
+        return audioEndings.contains(ending) ? .audio : videoEndings.contains(ending) ? .video : nil
+    }
+
+    /// Longer than this, a recording opens as the larger player.
+    static let longAudio: Double = 180
+
+    /// A length of time as a clock reads it: 4:07, or 1:02:09 past an hour.
+    static func clock(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds >= 0 else { return "0:00" }
+        let total = Int(seconds.rounded(.down)), h = total / 3600, m = total % 3600 / 60, s = total % 60
+        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+    }
+
     /// The most a picture is shown at, high. It is never wider than the text.
     static let tallest: CGFloat = 600
 

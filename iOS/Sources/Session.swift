@@ -23,6 +23,7 @@ final class Session: ObservableObject {
     private var scoped: URL?
     static let bookmarkKey = "notesFolderBookmark"
     static let inventedKey = "inventedNotes"
+    static let containerKey = "usesICloudContainer"
 
     static let shared = Session()
 
@@ -37,6 +38,7 @@ final class Session: ObservableObject {
             return open(path: path, name: (path as NSString).lastPathComponent)
         }
         if d.bool(forKey: Self.inventedKey) { return useInvented() }
+        if d.bool(forKey: Self.containerKey) { return useContainer() }
         guard let data = d.data(forKey: Self.bookmarkKey) else { return }
         var stale = false
         guard let url = try? URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &stale),
@@ -65,8 +67,35 @@ final class Session: ObservableObject {
         scoped = url
         UserDefaults.standard.set(data, forKey: Self.bookmarkKey)
         UserDefaults.standard.set(false, forKey: Self.inventedKey)
+        UserDefaults.standard.set(false, forKey: Self.containerKey)
         problem = nil
         prepare(url)
+    }
+
+    /// Emerson's own iCloud folder (iCloud Drive > Emerson), shared with the Mac.
+    func useContainer() {
+        stage = .preparing(done: 0, total: 0)
+        Task {
+            let container = await Task.detached {
+                FileManager.default.url(forUbiquityContainerIdentifier: "iCloud.com.brandonhull.emerson")
+            }.value
+            guard let container else {
+                problem = "Emerson's iCloud folder isn't available. Check that you are signed in to iCloud and iCloud Drive is on for Emerson."
+                UserDefaults.standard.set(false, forKey: Self.containerKey)
+                stage = .choosing
+                return
+            }
+            let notes = container.appendingPathComponent("Documents", isDirectory: true)
+            try? FileManager.default.createDirectory(at: notes, withIntermediateDirectories: true)
+            scoped?.stopAccessingSecurityScopedResource()
+            scoped = nil
+            let d = UserDefaults.standard
+            d.removeObject(forKey: Self.bookmarkKey)
+            d.set(false, forKey: Self.inventedKey)
+            d.set(true, forKey: Self.containerKey)
+            problem = nil
+            prepare(notes)
+        }
     }
 
     func useInvented() {
@@ -84,6 +113,7 @@ final class Session: ObservableObject {
         scoped = nil
         UserDefaults.standard.removeObject(forKey: Self.bookmarkKey)
         UserDefaults.standard.set(false, forKey: Self.inventedKey)
+        UserDefaults.standard.set(false, forKey: Self.containerKey)
         invented = false
         stage = .choosing
     }

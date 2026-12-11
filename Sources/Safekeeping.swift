@@ -26,6 +26,8 @@ final class Safekeeping: ObservableObject {
     @Published private(set) var last: Date?
     @Published private(set) var working = false
     @Published private(set) var problem: String?
+    /// Room the backups really take, and what Finder would add up. Nil until measured.
+    @Published private(set) var room: (real: Int64, listed: Int64)?
     private let store: NoteStore
     private let usual: String
     private var timer: Timer?
@@ -61,7 +63,17 @@ final class Safekeeping: ObservableObject {
                 self.working = false
                 self.problem = failure
                 self.last = Backups.list(in: folder).last?.date
+                self.measure()
             }
+        }
+    }
+
+    /// Measures the backups away from the window.
+    func measure() {
+        let folder = folder
+        Task.detached(priority: .utility) {
+            let found = Backups.room(in: folder)
+            await MainActor.run { self.room = found }
         }
     }
 
@@ -74,7 +86,24 @@ final class Safekeeping: ObservableObject {
 
     /// Asks for another folder to keep notes in, then reopens Emerson on it.
     /// Nothing is moved or deleted.
-    func chooseNotesFolder() {
+    /// Emerson's own iCloud folder: iCloud Drive > Emerson, the same one the iPhone and
+    /// iPad use. Needs the app signed with the iCloud container (see Mac/profile.sh).
+    func useICloudFolder() {
+        Task {
+            let container = await Task.detached {
+                FileManager.default.url(forUbiquityContainerIdentifier: "iCloud.com.brandonhull.emerson")
+            }.value
+            guard let container else {
+                return tell("Emerson's iCloud folder isn't available",
+                            "Check that you are signed in to iCloud and iCloud Drive is on, and that this build was signed with the iCloud container.")
+            }
+            let notes = container.appendingPathComponent("Documents", isDirectory: true)
+            try? FileManager.default.createDirectory(at: notes, withIntermediateDirectories: true)
+            chooseNotesFolder(preset: notes.standardizedFileURL.path)
+        }
+    }
+
+    func chooseNotesFolder(preset: String? = nil) {
         let chooser = NSOpenPanel()
         chooser.canChooseFiles = false
         chooser.canChooseDirectories = true
@@ -82,7 +111,7 @@ final class Safekeeping: ObservableObject {
         chooser.directoryURL = URL(fileURLWithPath: store.root).deletingLastPathComponent()
         chooser.prompt = "Choose"
         chooser.message = "Pick the folder to keep your notes in."
-        guard chooser.runModal() == .OK, let chosen = chooser.url?.standardizedFileURL.path,
+        guard let chosen = preset ?? (chooser.runModal() == .OK ? chooser.url?.standardizedFileURL.path : nil),
               chosen != store.root else { return }
         guard !Backups.within(chosen, store.root), !Backups.within(store.root, chosen),
               !Backups.within(chosen, Self.support), !Backups.within(Self.support, chosen) else {
@@ -143,10 +172,15 @@ struct SafekeepingSettings: View {
     @AppStorage(Safekeeping.backupKey) private var daily = true
 
     var body: some View {
+        content.onAppear { safekeeping.measure() }
+    }
+
+    @ViewBuilder private var content: some View {
         Section("Notes folder") {
             Text((store.root as NSString).abbreviatingWithTildeInPath)
                 .lineLimit(2).truncationMode(.middle).textSelection(.enabled)
             HStack {
+                Button("Use Emerson’s iCloud Folder") { safekeeping.useICloudFolder() }
                 Button("Choose…") { safekeeping.chooseNotesFolder() }
                 Button("Show in Finder") { NSWorkspace.shared.open(URL(fileURLWithPath: store.root, isDirectory: true)) }
                     .disabled(store.missing)
@@ -167,6 +201,11 @@ struct SafekeepingSettings: View {
             }
             if let problem = safekeeping.problem {
                 Text("The last backup failed: \(problem)").font(.caption).foregroundStyle(.red)
+            }
+            LabeledContent("Room they take, at most") {
+                if let room = safekeeping.room {
+                    Text("\(ByteCountFormatter.string(fromByteCount: room.real, countStyle: .file)) (Finder shows \(ByteCountFormatter.string(fromByteCount: room.listed, countStyle: .file)))")
+                } else { Text("Measuring…") }
             }
             Text("Once a day when something changed; the last \(Backups.keep) are kept on this Mac. Keep an off-Mac backup too.")
                 .font(.caption).foregroundStyle(.secondary)

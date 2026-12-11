@@ -66,7 +66,9 @@ struct TasksScreen: View {
                         TaskRow(path: item.path, index: item.task.index, text: item.task.text,
                                 due: bucket == .today || bucket == .none ? nil : item.task.due)
                             // Open and finished rows never share a place, so one can't be drawn as the other.
-                            .id("open " + item.id)
+                            // The date is part of the identity, so a row whose date changed is drawn anew
+                            // rather than keeping what it showed.
+                            .id("open \(bucket.rawValue) \(item.task.due ?? "") " + item.id)
                     }
                 }
             }
