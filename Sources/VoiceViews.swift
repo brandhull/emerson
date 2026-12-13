@@ -76,11 +76,9 @@ struct VoiceRecordView: View {
 
     private var recording: some View {
         VStack(spacing: 14) {
-            HStack(spacing: 12) {
-                pill(recorder.isPaused ? "Resume" : "Pause", recorder.isPaused ? "play.fill" : "pause.fill") {
-                    if recorder.isPaused { recorder.resume() } else { recorder.pause() }
-                }
-                big("Stop and Save", "stop.fill") { flow.finish() }
+            big("Stop and Save", "stop.fill") { flow.finish() }
+            pill(recorder.isPaused ? "Resume" : "Pause", recorder.isPaused ? "play.fill" : "pause.fill") {
+                if recorder.isPaused { recorder.resume() } else { recorder.pause() }
             }
             Button("Cancel", role: .destructive) { flow.cancel(); close() }.buttonStyle(.plain).foregroundStyle(.red)
             if recorder.isPaused { Text("Paused. Time isn't counting.").font(.footnote).foregroundStyle(secondary) }
@@ -101,10 +99,8 @@ struct VoiceRecordView: View {
             Text("Saved “\(title)”").font(.headline).foregroundStyle(text).multilineTextAlignment(.center)
             if sent { Text("Audio uploaded to Transistor.").font(.footnote).foregroundStyle(secondary) }
             if let note = flow.lastNotice { Text(note).font(.footnote).foregroundStyle(secondary).multilineTextAlignment(.center) }
-            HStack(spacing: 12) {
-                pill("Record Another", "mic") { flow.reset() }
-                big("Open Note", "doc.text") { open(path) }
-            }
+            big("Open Note", "doc.text") { open(path) }
+            pill("Record Another", "mic") { flow.reset() }
             Button("Done") { close() }.buttonStyle(.plain).foregroundStyle(secondary)
         }
     }
@@ -121,7 +117,7 @@ struct VoiceRecordView: View {
     @ViewBuilder private var destination: some View {
         if flow.canSend {
             VStack(spacing: 8) {
-                Toggle("Send audio to Transistor", isOn: $flow.sendToTransistor).toggleStyle(.switch).foregroundStyle(text)
+                Toggle("Transistor", isOn: $flow.sendToTransistor).toggleStyle(.switch).foregroundStyle(text)
                 if flow.sendToTransistor {
                     Picker("Show", selection: $flow.showID) {
                         ForEach(VoiceSettings.shows) { Text($0.title).tag($0.id) }
@@ -141,19 +137,23 @@ struct VoiceRecordView: View {
     private func big(_ title: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(title, systemImage: icon).font(.headline).foregroundStyle(.white)
-                .padding(.horizontal, 22).frame(minHeight: 46)
+                .lineLimit(1).minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity, minHeight: 48)
                 .background(Capsule().fill(accent))
         }
         .buttonStyle(.plain)
+        .frame(maxWidth: 320)
     }
 
     private func pill(_ title: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(title, systemImage: icon).font(.headline).foregroundStyle(accent)
-                .padding(.horizontal, 18).frame(minHeight: 46)
+                .lineLimit(1).minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity, minHeight: 48)
                 .background(Capsule().strokeBorder(accent, lineWidth: 1.5))
         }
         .buttonStyle(.plain)
+        .frame(maxWidth: 320)
     }
 }
 
