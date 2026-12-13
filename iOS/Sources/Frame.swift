@@ -146,8 +146,9 @@ struct BottomBar: View {
             Menu {
                 Button("Reflection", systemImage: "square.and.pencil") { nav.sheet = .capture }
                 Button("Task", systemImage: "checkmark.square") { nav.sheet = .addTask }
-                Button("Note", systemImage: "doc.badge.plus") { nav.sheet = .newNote(folder: nil, template: nil) }
+                // The menu opens upward and shows these last to first, so this puts Audio Note just under Note.
                 Button("Audio Note", systemImage: "water.waves") { nav.sheet = .voice }
+                Button("Note", systemImage: "doc.badge.plus") { nav.sheet = .newNote(folder: nil, template: nil) }
                 Button("Folder", systemImage: "folder.badge.plus") {
                     // In a folder it goes inside; at the top, the sheet offers where.
                     if case .folder(let here) = nav.current { nav.sheet = .newFolder(in: here) }

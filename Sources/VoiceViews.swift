@@ -175,8 +175,11 @@ struct VoiceSettingsFields: View {
 
     var body: some View {
         Group {
-            TextField("Notes folder", text: $folder).onSubmit { VoiceSettings.folder = folder }
-                .onChange(of: folder) { _, new in VoiceSettings.folder = new }
+            LabeledContent("Notes folder") {
+                TextField("Voicenotes", text: $folder).multilineTextAlignment(.trailing)
+                    .onSubmit { VoiceSettings.folder = folder }
+                    .onChange(of: folder) { _, new in VoiceSettings.folder = new }
+            }
             Stepper(minutes == 0 ? "Never summarize" : "Summarize over \(minutes) min", value: $minutes, in: 0...5)
                 .onChange(of: minutes) { _, new in VoiceSettings.summaryMinutes = new }
             Toggle("List action items as tasks", isOn: $actions).onChange(of: actions) { _, new in VoiceSettings.actionItems = new }
