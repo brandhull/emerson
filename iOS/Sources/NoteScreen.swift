@@ -43,9 +43,10 @@ struct NoteScreen: View {
                     if !page.locked || page.open {
                         Button(editing ? "Done" : "Edit") { typeAtOnce = false; editing.toggle() }.fontWeight(editing ? .semibold : .regular)
                     }
-                    // A wide window: Edit, New Note, New Folder, Reflection, then More.
+                    // A wide window: Edit, New Note, Voicenote, New Folder, Reflection, then More.
                     if nav.wide {
                         Button("New Note", systemImage: "plus") { nav.sheet = .newNote(folder: nil, template: nil) }
+                        Button("Voicenote", systemImage: "water.waves") { nav.sheet = .voice }
                         NewFolderButton()
                         Button("Reflection", systemImage: "square.and.pencil") { nav.sheet = .capture }
                     }

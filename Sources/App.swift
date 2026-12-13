@@ -1249,6 +1249,8 @@ struct RootView: View {
             }
             Button { window.showNewNote() } label: { Label("New Note", systemImage: "plus") }
                 .help("New note (⌘N)")
+            Button { window.showVoice() } label: { Label("Voicenote", systemImage: "water.waves") }
+                .help("Record a voicenote (⌥⌘R)")
             Button { window.showSearch() } label: { Label("Search Notes", systemImage: "magnifyingglass") }
                 .help("Search notes (⌘F)")
             if let page {
@@ -1262,8 +1264,6 @@ struct RootView: View {
             }
         }
         ToolbarItemGroup(placement: .primaryAction) {
-            Button { window.showVoice() } label: { Label("Audio Note", systemImage: "water.waves") }
-                .help("Record an audio note (⌥⌘R)")
             AppearanceButton().environmentObject(look)
         }
     }
