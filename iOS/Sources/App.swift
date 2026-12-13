@@ -73,6 +73,7 @@ struct Root: View {
         }
         .id(defaultFont)
         .onOpenURL { EmersonLink.open($0, store: store, nav: nav) }
+        .onReceive(NotificationCenter.default.publisher(for: .emersonRecord)) { _ in startRecordingIfAsked() }
         .overlay(alignment: .bottom) { ToastView() }
         .tint(look.palette.accent)
         .sheet(item: $nav.sheet) { sheet in
@@ -90,14 +91,23 @@ struct Root: View {
             return .handled
         })
         .onChange(of: width, initial: true) { nav.adapt(wide: width == .regular) }
-        .onChange(of: phase) { if phase == .active { look.apply(); store.lookAgain(); fileCaptures() } }
+        .onChange(of: phase) { if phase == .active { look.apply(); store.lookAgain(); fileCaptures(); startRecordingIfAsked() } }
         .onAppear {
             look.apply()
             guard !started else { return }
             started = true
             nav.adapt(wide: width == .regular)
             fileCaptures()
+            startRecordingIfAsked()
         }
+    }
+
+    /// The Action Button or a Shortcut asked for a recording: open the sheet and begin.
+    private func startRecordingIfAsked() {
+        guard Quick.wantsRecording else { return }
+        Quick.wantsRecording = false
+        if case .recordNow = nav.sheet { return }
+        nav.sheet = .recordNow
     }
 
     /// Files what other apps' share sheets left: as notes in the Inbox, or
@@ -144,6 +154,7 @@ enum LaunchScreen {
         case "edit": go(.notes, .note(store.root + "/" + rest + ".md", edit: true))
         case "day": go(.daily, .note(store.root + "/Daily/" + (rest.isEmpty ? Day.today : rest) + ".md"))
         case "capture": nav.sheet = .capture
+        case "record": nav.sheet = .recordNow
         case "new": nav.sheet = .newNote(folder: nil, template: nil)
         case "task": go(.tasks); nav.sheet = .addTask
         case "settings": go(.notes); nav.sheet = .settings

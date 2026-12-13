@@ -8,6 +8,7 @@ struct SheetContent: View {
         switch sheet {
         case .capture: CaptureSheet()
         case .voice: VoiceSheet()
+        case .recordNow: VoiceSheet(start: true)
         case .newNote(let folder, let template): NewNoteSheet(folder: folder, template: template)
         case .addTask: AddTaskSheet()
         case .jump: JumpSheet()

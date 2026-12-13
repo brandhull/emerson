@@ -145,8 +145,35 @@ struct AddNoteIntent: AppIntent {
     }
 }
 
+/// Starts a voicenote. Shows up in Shortcuts and can be given to the Action Button
+/// (Settings > Action Button > Shortcut > Emerson > Record a Voicenote).
+struct RecordVoicenoteIntent: AppIntent {
+    static let title: LocalizedStringResource = "Record a Voicenote"
+    static let description = IntentDescription("Opens Emerson and starts recording a voicenote of up to five minutes.")
+    static let openAppWhenRun = true
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        Quick.wantsRecording = true
+        NotificationCenter.default.post(name: .emersonRecord, object: nil)
+        return .result()
+    }
+}
+
+extension Notification.Name {
+    static let emersonRecord = Notification.Name("emerson.record")
+}
+
+extension Quick {
+    /// Set by the intent; Root opens the record sheet when it sees it (the app
+    /// may still be starting, so the flag outlives the notification).
+    @MainActor static var wantsRecording = false
+}
+
 struct EmersonShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
+        AppShortcut(intent: RecordVoicenoteIntent(), phrases: ["Record a voicenote in \(.applicationName)"],
+                    shortTitle: "Record Voicenote", systemImageName: "water.waves")
         AppShortcut(intent: AddTaskIntent(), phrases: ["Add a task in \(.applicationName)"],
                     shortTitle: "Add Task", systemImageName: "checkmark.square")
         AppShortcut(intent: AddNoteIntent(), phrases: ["Add a note in \(.applicationName)"],
@@ -164,6 +191,7 @@ struct EmersonShortcuts: AppShortcutsProvider {
 ///     emerson://tasks   emerson://notes   those tabs
 ///     emerson://search?q=words            search for words
 ///     emerson://task?text=Buy milk&due=2026-12-03     add a task (due optional)
+///     emerson://record                    start recording a voicenote
 ///     emerson://new?title=T&text=words&url=https://…&folder=Name   make a note
 enum EmersonLink {
     @MainActor

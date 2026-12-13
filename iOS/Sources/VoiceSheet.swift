@@ -3,7 +3,9 @@ import SwiftUI
 /// Record an audio note: the + menu's "Audio Note" and the wide window's button.
 struct VoiceSheet: View {
     @EnvironmentObject var store: NoteStore
-    var body: some View { VoiceSheetBody(store: store) }
+    /// From the Action Button, a Shortcut or the `emerson://record` link: recording begins at once.
+    var start = false
+    var body: some View { VoiceSheetBody(store: store, start: start) }
 }
 
 private struct VoiceSheetBody: View {
@@ -13,7 +15,12 @@ private struct VoiceSheetBody: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var flow: VoiceFlow
 
-    init(store: NoteStore) { _flow = StateObject(wrappedValue: VoiceFlow(store: store)) }
+    let start: Bool
+
+    init(store: NoteStore, start: Bool) {
+        self.start = start
+        _flow = StateObject(wrappedValue: VoiceFlow(store: store))
+    }
 
     var body: some View {
         let palette = look.palette
@@ -32,5 +39,6 @@ private struct VoiceSheetBody: View {
             }
         }
         .interactiveDismissDisabled(flow.stage == .recording)
+        .task { if start, flow.stage == .ready { flow.start() } }
     }
 }
