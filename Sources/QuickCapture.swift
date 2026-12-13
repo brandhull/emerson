@@ -110,7 +110,7 @@ final class CapturePanel: NSPanel {
 
 /// The four shortcuts. Each is ⌃⌥⇧⌘ with a key the user can change.
 enum QuickKey: String, CaseIterable, Identifiable {
-    case task, note, clip, screenshot
+    case task, note, clip, screenshot, record, pause, stop
     var id: String { rawValue }
 
     var title: String {
@@ -119,16 +119,22 @@ enum QuickKey: String, CaseIterable, Identifiable {
         case .note: return "Quick Capture"
         case .clip: return "Clip Selection"
         case .screenshot: return "Clip Screenshot"
+        case .record: return "Record Audio Note"
+        case .pause: return "Pause or Resume Recording"
+        case .stop: return "Stop and Save Recording"
         }
     }
 
-    /// A, C, S and 4.
+    /// A, C, S and 4; R, P and X for recording.
     var usual: UInt32 {
         switch self {
         case .task: return 0
         case .note: return 8
         case .clip: return 1
         case .screenshot: return 21
+        case .record: return 15
+        case .pause: return 35
+        case .stop: return 7
         }
     }
 
@@ -193,6 +199,9 @@ final class QuickCapture: NSObject, NSMenuDelegate {
             case .note: action = { [weak self] in self?.toggle(.note) }
             case .clip: action = { [weak self] in self?.clipSelection() }
             case .screenshot: action = { [weak self] in self?.clipScreenshot() }
+            case .record: action = { [weak self] in if let s = self?.store { VoiceDesk.shared.begin(s) } }
+            case .pause: action = { VoiceDesk.shared.togglePause() }
+            case .stop: action = { VoiceDesk.shared.stop() }
             }
             if let hot = HotKey(keyCode: key.keyCode, callback: action) { made.append(hot) } else { taken.insert(key) }
         }
@@ -222,6 +231,10 @@ final class QuickCapture: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
         add("Clip Selection", .clip, #selector(clipSelectionItem))
         add("Clip Screenshot", .screenshot, #selector(clipScreenshotItem))
+        menu.addItem(.separator())
+        add("Record Audio Note", .record, #selector(recordItem))
+        add("Pause or Resume Recording", .pause, #selector(pauseItem))
+        add("Stop and Save Recording", .stop, #selector(stopItem))
         let recent = ClipStore.recents
         if !recent.isEmpty {
             let sub = NSMenu()
@@ -248,6 +261,28 @@ final class QuickCapture: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) { fill(menu) }
 
     @objc private func clipSelectionItem() { clipSelection() }
+    @objc private func recordItem() { if let store { VoiceDesk.shared.begin(store) } }
+    @objc private func pauseItem() { VoiceDesk.shared.togglePause() }
+    @objc private func stopItem() { VoiceDesk.shared.stop() }
+
+    /// The menu bar mark shows a recording: red while it runs, a pause mark when held.
+    func showRecording(_ state: VoiceDesk.Mark) {
+        guard let button = item?.button else { return }
+        switch state {
+        case .idle:
+            let image = NSImage(systemSymbolName: "leaf", accessibilityDescription: "Emerson")
+            image?.isTemplate = true
+            button.image = image
+        case .recording:
+            button.image = NSImage(systemSymbolName: "record.circle.fill", accessibilityDescription: "Recording")?
+                .withSymbolConfiguration(.init(paletteColors: [.systemRed]))
+        case .paused:
+            button.image = NSImage(systemSymbolName: "pause.circle.fill", accessibilityDescription: "Recording paused")?
+                .withSymbolConfiguration(.init(paletteColors: [.systemOrange]))
+        }
+    }
+
+    func say(_ message: String, error: Bool = false) { showToast(message, error: error) }
     @objc private func clipScreenshotItem() { clipScreenshot() }
     @objc private func openSettings() { showSettings() }
 
@@ -268,6 +303,22 @@ final class QuickCapture: NSObject, NSMenuDelegate {
         }
         NSApp.activate(ignoringOtherApps: true)
         settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+    private var voiceWindow: NSWindow?
+    /// Voicenotes: folder, summary length and the Transistor key and show.
+    func showVoiceSettings() {
+        guard let store, let look else { return }
+        if voiceWindow == nil {
+            let view = VoiceSettingsWindow(retry: { await VoiceUploads.run(store: store) }).environmentObject(look)
+            let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+            window.title = "Voicenotes"
+            window.styleMask = [.titled, .closable]
+            window.isReleasedWhenClosed = false
+            window.center()
+            voiceWindow = window
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        voiceWindow?.makeKeyAndOrderFront(nil)
     }
     @objc private func copyClip(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String,

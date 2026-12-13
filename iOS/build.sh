@@ -1,22 +1,22 @@
 #!/bin/sh
-# Builds the iPhone and iPad mockup for the Simulator: iOS/build/Emerson.app,
+# Builds the iPhone and iPad mockup for the Simulator: iOS/build.noindex/Emerson.app,
 # with invented notes inside. With a simulator's name or ID, also installs and
 # opens it there:  sh iOS/build.sh "iPhone 16 Pro"
 set -e
 cd "$(dirname "$0")/.."
-APP="iOS/build/Emerson.app"
+APP="iOS/build.noindex/Emerson.app"
 ID=com.brandonhull.emerson.mobile
-rm -rf "$APP" iOS/build/icon
-mkdir -p "$APP" iOS/build/icon/Assets.xcassets/AppIcon.appiconset
+rm -rf "$APP" iOS/build.noindex/icon
+mkdir -p "$APP" iOS/build.noindex/icon/Assets.xcassets/AppIcon.appiconset
 python3 iOS/seed.py "$APP/SeedNotes" >/dev/null
 
-cp Design/ios-1024.png iOS/build/icon/Assets.xcassets/AppIcon.appiconset/icon.png
-cat > iOS/build/icon/Assets.xcassets/AppIcon.appiconset/Contents.json <<'JSON'
+cp Design/ios-1024.png iOS/build.noindex/icon/Assets.xcassets/AppIcon.appiconset/icon.png
+cat > iOS/build.noindex/icon/Assets.xcassets/AppIcon.appiconset/Contents.json <<'JSON'
 {"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}
 JSON
-xcrun actool iOS/build/icon/Assets.xcassets --compile "$APP" --platform iphonesimulator \
+xcrun actool iOS/build.noindex/icon/Assets.xcassets --compile "$APP" --platform iphonesimulator \
   --minimum-deployment-target 18.0 --app-icon AppIcon --target-device iphone --target-device ipad \
-  --output-partial-info-plist iOS/build/icon/icon.plist >/dev/null
+  --output-partial-info-plist iOS/build.noindex/icon/icon.plist >/dev/null
 
 cat > "$APP/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -46,7 +46,7 @@ cat > "$APP/Info.plist" <<PLIST
 </array>
 </dict></plist>
 PLIST
-/usr/libexec/PlistBuddy -c "Merge iOS/build/icon/icon.plist" "$APP/Info.plist"
+/usr/libexec/PlistBuddy -c "Merge iOS/build.noindex/icon/icon.plist" "$APP/Info.plist"
 
 # The Mac app's rules for files, tasks, dates, search and typing, shared as they are.
 SHARED=""

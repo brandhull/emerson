@@ -11,20 +11,20 @@ ID=com.brandonhull.emerson
 case "$1" in
   device)
     xcodebuild -project Emerson.xcodeproj -scheme Emerson -destination "platform=iOS,id=$2" \
-      -derivedDataPath build/derived -allowProvisioningUpdates -quiet build
-    APP=build/derived/Build/Products/Debug-iphoneos/Emerson.app
+      -derivedDataPath build.noindex/derived -allowProvisioningUpdates -quiet build
+    APP=build.noindex/derived/Build/Products/Debug-iphoneos/Emerson.app
     xcrun devicectl device install app --device "$2" "$APP"
     xcrun devicectl device process launch --device "$2" "$ID" || true
     ;;
   sim)
     xcodebuild -project Emerson.xcodeproj -scheme Emerson -destination "platform=iOS Simulator,id=$2" \
-      -derivedDataPath build/derived -quiet build
+      -derivedDataPath build.noindex/derived -quiet build
     xcrun simctl bootstatus "$2" -b >/dev/null
-    xcrun simctl install "$2" build/derived/Build/Products/Debug-iphonesimulator/Emerson.app
+    xcrun simctl install "$2" build.noindex/derived/Build/Products/Debug-iphonesimulator/Emerson.app
     xcrun simctl launch "$2" "$ID"
     ;;
   *)
     xcodebuild -project Emerson.xcodeproj -scheme Emerson -destination 'generic/platform=iOS Simulator' \
-      -derivedDataPath build/derived -quiet build
+      -derivedDataPath build.noindex/derived -quiet build
     ;;
 esac

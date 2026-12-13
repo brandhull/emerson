@@ -53,6 +53,7 @@ struct TabState: Identifiable {
 
 enum Sheet: Identifiable {
     case capture
+    case voice
     case newNote(folder: String?, template: String?)
     case addTask
     case move(String)
@@ -75,6 +76,7 @@ enum Sheet: Identifiable {
     var id: String {
         switch self {
         case .capture: "capture"
+        case .voice: "voice"
         case .newNote: "newNote"
         case .addTask: "addTask"
         case .move(let p): "move " + p

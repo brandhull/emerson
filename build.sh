@@ -22,6 +22,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSMicrophoneUsageDescription</key><string>Emerson records audio notes and turns them into notes.</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>Emerson turns your recorded audio notes into text on this Mac. Nothing is sent away to be transcribed.</string>
 <key>NSCalendarsFullAccessUsageDescription</key><string>Emerson lists your calendars so you can add time for a note or task to one of them.</string>
 <key>CFBundleURLTypes</key><array><dict>
 <key>CFBundleURLName</key><string>Emerson note</string>

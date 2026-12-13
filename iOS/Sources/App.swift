@@ -106,6 +106,7 @@ struct Root: View {
         Task { @MainActor in
             guard let store = try? await Quick.store() else { return }
             Quick.publishDestinations(store)
+            Task { await VoiceUploads.run(store: store) }
             var made = 0
             for (dir, item) in Captures.waiting() {
                 let pictures = item.pictures.compactMap { try? Data(contentsOf: dir.appendingPathComponent($0)) }

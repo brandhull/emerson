@@ -58,6 +58,13 @@ struct SettingsSheet: View {
                 }
             }
             Section {
+                VoiceSettingsFields(retry: { await VoiceUploads.run(store: store) })
+            } header: {
+                Text("Voicenotes")
+            } footer: {
+                Text("Recordings are up to 5 minutes, turned into text on this device. The audio is deleted once Transistor has it.")
+            }
+            Section {
                 LabeledContent("Version", value: AppVersion.text)
             }
             Section {

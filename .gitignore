@@ -12,6 +12,7 @@ PLAN.md
 *.ipa
 *.xcarchive
 build/
+build.noindex/
 DerivedData/
 .build/
 .swiftpm/

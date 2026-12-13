@@ -34,6 +34,7 @@ struct RouteScreen: View {
             if nav.wide, !route.isNote {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button("Capture", systemImage: "square.and.pencil") { nav.sheet = .capture }
+                    Button("Audio Note", systemImage: "water.waves") { nav.sheet = .voice }
                     Button("New Note", systemImage: "plus") { nav.sheet = .newNote(folder: nil, template: nil) }
                     NewFolderButton()
                 }
@@ -146,6 +147,7 @@ struct BottomBar: View {
                 Button("Reflection", systemImage: "square.and.pencil") { nav.sheet = .capture }
                 Button("Task", systemImage: "checkmark.square") { nav.sheet = .addTask }
                 Button("Note", systemImage: "doc.badge.plus") { nav.sheet = .newNote(folder: nil, template: nil) }
+                Button("Audio Note", systemImage: "water.waves") { nav.sheet = .voice }
                 Button("Folder", systemImage: "folder.badge.plus") {
                     // In a folder it goes inside; at the top, the sheet offers where.
                     if case .folder(let here) = nav.current { nav.sheet = .newFolder(in: here) }

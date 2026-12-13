@@ -48,6 +48,11 @@ targets:
           - WebPage.swift
           - WebShare.swift
           - WebShareStore.swift
+          - VoiceCore.swift
+          - VoiceRecorder.swift
+          - VoiceTranscribe.swift
+          - VoiceFlow.swift
+          - VoiceViews.swift
           - PublicLinkSettings.swift
           - Locked.swift
           - Store.swift
@@ -72,6 +77,9 @@ targets:
     info:
       path: Info.plist
       properties:
+        NSMicrophoneUsageDescription: Emerson records audio notes and turns them into notes.
+        NSSpeechRecognitionUsageDescription: Emerson turns your recorded audio notes into text on this device. Nothing is sent away to be transcribed.
+        UIBackgroundModes: [audio]
         CFBundleURLTypes:
           - CFBundleURLName: com.brandonhull.emerson
             CFBundleURLSchemes: [emerson]

@@ -1650,3 +1650,52 @@ do {
     expect(at < lines.firstIndex(of: "#### Completed")! && lines[at + 2] == "*From [Page](https://a.b)*", "a clip goes above Completed with its source under it")
     expect(lines.first == "---" && lines.contains("First"), "the rest of the note is left alone")
 }
+
+// Voicenotes: the note's layout, the 5-minute limit, the upload queue and Transistor's form.
+do {
+    let when = Date(timeIntervalSince1970: 1_800_000_000)
+    let body = VoiceNote.body(recordedAt: when, duration: 125, summary: "A short summary.", transcript: "One. Two. Three. Four. Five. Six.")
+    let lines = split(body)
+    expect(lines[0].hasPrefix("Recorded ") && lines[0].hasSuffix("· 2:05"), "the first line has the date and length")
+    expect(lines.contains("A short summary.") && lines.contains("## Transcript"), "summary and transcript headings")
+    expect(lines.firstIndex(of: "A short summary.")! < lines.firstIndex(of: "## Transcript")!, "the summary comes before the transcript")
+    expect(!body.contains("Action items"), "no action items unless asked")
+    expect(VoiceNote.body(recordedAt: when, duration: 5, summary: nil, transcript: "Hi there.").contains("## Transcript\n\nHi there."), "a short note is the transcript alone")
+    let withItems = VoiceNote.body(recordedAt: when, duration: 5, summary: nil, transcript: "x", actionItems: ["- Call Sam", "call sam", "Pay <!-- due: 2026-01-01 --> rent", ""])
+    expect(withItems.contains("- [ ] Call Sam") && !withItems.contains("- [ ] call sam"), "action items become open tasks, repeats dropped")
+    expect(withItems.contains("- [ ] Pay  due: 2026-01-01  rent") || withItems.contains("- [ ] Pay"), "comment marks are stripped from action items")
+    expect(!withItems.contains("<!--"), "no comment marks survive")
+    expect(VoiceNote.clock(300) == "5:00" && VoiceNote.clock(61) == "1:01" && VoiceNote.clock(0) == "0:00", "clock")
+    expect(VoiceNote.longest == 300 && VoiceNote.warnAt < VoiceNote.longest, "five minutes at most")
+    expect(!VoiceNote.wantsSummary(duration: 120, minutes: 2) && VoiceNote.wantsSummary(duration: 121, minutes: 2), "summary only past the threshold")
+    expect(!VoiceNote.wantsSummary(duration: 290, minutes: 0), "threshold 0 means never")
+    expect(VoiceNote.episodeSummary(summary: nil, transcript: String(repeating: "word ", count: 200)).count <= 400, "episode summary is short")
+    expect(VoiceNote.episodeSummary(summary: "Sum", transcript: "long text") == "Sum", "the summary is used when there is one")
+    expect(VoiceNote.listenLine("https://share.transistor.fm/s/abc") == "[Listen on Transistor](https://share.transistor.fm/s/abc)", "listen line")
+    let paragraphs = VoiceNote.paragraphs((1...9).map { "Sentence \($0)." }.joined(separator: " "))
+    expect(paragraphs.components(separatedBy: "\n\n").count == 3, "a long run splits every four sentences")
+
+    let form = String(data: TransistorAPI.formEncode(["episode[title]": "A & B = C", "episode[show_id]": "7"]), encoding: .utf8)!
+    expect(form == "episode%5Bshow_id%5D=7&episode%5Btitle%5D=A%20%26%20B%20%3D%20C", "form encoding escapes & and =: \(form)")
+
+    let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("voice-check-\(UUID().uuidString)")
+    let queue = VoiceQueue(directory: dir)
+    expect(queue.load().isEmpty, "an empty queue")
+    let item = PendingUpload(id: "1", audio: "a.m4a", title: "T", summary: "S", showID: "9", publish: false, noteID: "N", error: nil)
+    try? queue.save([item])
+    expect(queue.load() == [item], "the queue is read back as saved")
+    let audio = try? queue.newAudioURL()
+    expect(audio?.pathExtension == "m4a" && audio?.deletingLastPathComponent().path == dir.path, "audio files sit in the queue folder")
+    try? FileManager.default.removeItem(at: dir)
+
+    let suite = UserDefaults(suiteName: "voice-check-\(UUID().uuidString)")!
+    VoiceSettings.defaults = suite
+    expect(VoiceSettings.folder == "Voicenotes" && VoiceSettings.summaryMinutes == 2 && !VoiceSettings.actionItems && !VoiceSettings.publishNow, "the usual voice settings")
+    VoiceSettings.folder = " /Calls/ "
+    expect(VoiceSettings.folder == "Calls", "the folder name is trimmed")
+    VoiceSettings.folder = "  "
+    expect(VoiceSettings.folder == "Voicenotes", "an empty folder name falls back")
+    VoiceSettings.shows = [TransistorShow(id: "9", title: "Notes")]
+    VoiceSettings.showID = "9"
+    expect(VoiceSettings.shows.first?.title == "Notes", "shows are remembered")
+}

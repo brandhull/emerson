@@ -241,6 +241,7 @@ final class WindowModel: ObservableObject {
     }
 
     func showQuickOpen(newTab: Bool = false) { panel = .quickOpen(newTab: newTab) }
+    func showVoice() { panel = .voice }
 
     func showSearch(in folder: String? = nil) { panel = .search(folder: folder) }
 
@@ -975,6 +976,7 @@ enum Panel: Hashable {
     case newSubPage(String)   // the page it goes under
     case versions(String)
     case conflict(String)
+    case voice
 }
 
 /// A short message at the bottom of the window, after a move.
@@ -1172,6 +1174,7 @@ struct RootView: View {
                     case .newSubPage(let path): NewSubPagePanel(palette: palette, path: path)
                     case .versions(let path): VersionsPanel(palette: palette, path: path)
                     case .conflict(let id): ConflictPanel(palette: palette, id: id)
+                    case .voice: VoicePanel(palette: palette, store: store)
                     }
                 }
                 .id(panel)
@@ -1214,6 +1217,7 @@ struct RootView: View {
             look.apply()
             window.undoManager = undoManager
             window.start(store, page: initial)
+            Task { await VoiceUploads.run(store: store) }
         }
         .onChange(of: undoManager) { _, new in window.undoManager = new }
     }
@@ -1257,7 +1261,11 @@ struct RootView: View {
                     .help("Share this note")
             }
         }
-        ToolbarItemGroup(placement: .primaryAction) { AppearanceButton().environmentObject(look) }
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button { window.showVoice() } label: { Label("Audio Note", systemImage: "water.waves") }
+                .help("Record an audio note (⌥⌘R)")
+            AppearanceButton().environmentObject(look)
+        }
     }
 
     @ViewBuilder
@@ -1415,6 +1423,8 @@ struct EmersonCommands: Commands {
             Button("Add to Calendar…") { window?.showCalendar(window?.current) }
             Button("Attach File…") { window?.chooseFiles(for: window?.current, linking: false) }
                 .keyboardShortcut("a", modifiers: [.command, .option])
+            Button("Record Audio Note…") { window?.showVoice() }
+                .keyboardShortcut("r", modifiers: [.command, .option])
             Button("Add Audio…") { window?.addMedia(audio: true) }
                 .keyboardShortcut("u", modifiers: [.command, .option])
             Button("Add Video…") { window?.addMedia(audio: false) }
@@ -1423,6 +1433,7 @@ struct EmersonCommands: Commands {
         }
         CommandGroup(after: .appSettings) {
             Button("Quick Capture Settings…") { QuickCapture.shared.showSettings() }
+            Button("Voicenote Settings…") { QuickCapture.shared.showVoiceSettings() }
         }
         CommandGroup(after: .pasteboard) {
             Divider()
