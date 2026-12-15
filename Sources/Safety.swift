@@ -1,5 +1,16 @@
 import Foundation
 
+enum PinError: LocalizedError {
+    case full, notHere
+
+    var errorDescription: String? {
+        switch self {
+        case .full: "Two notes are already pinned here. Unpin one first."
+        case .notHere: "Notes here can't be pinned."
+        }
+    }
+}
+
 enum SafetyError: LocalizedError {
     case unreadable(String), taskChanged, folderMissing, folderInside
 

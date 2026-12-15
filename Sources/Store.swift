@@ -7,6 +7,7 @@ struct Page: Identifiable, Hashable {
     var id: String { path }
     var title: String
     var starred: Bool
+    var pinned = false           // kept at the top of its folder; at most two there
     var parent: String?          // the page this is a sub-page of
     var folders: [String]        // real folders above its document
     var body: String
@@ -438,9 +439,11 @@ final class NoteStore: ObservableObject {
         let subfolders = dirs.filter { !pageFolders.contains($0) && dir + "/" + $0 != Library.bin(root) }
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
             .map { scanFolder(dir + "/" + $0, name: $0, folders: folders + [$0], into: &found) }
+        Self.limitPins(documents, in: &found)
         documents = order(for: dir, titles: documents.map { found[$0]!.title })
             .sorted(documents, title: { found[$0]!.title }, made: { found[$0]!.created },
                     edited: { found[$0]!.modified })
+        documents = Self.pinnedFirst(documents, in: found)
         return Folder(path: dir, name: name, folders: subfolders, pages: documents)
     }
 
@@ -454,6 +457,7 @@ final class NoteStore: ObservableObject {
         let (front, body) = Self.split(read ?? "")
         var title = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
         var starred = false
+        var pinned = false
         var noteID: String?
         var created: Date?
         var sharedID: String?
@@ -473,6 +477,7 @@ final class NoteStore: ObservableObject {
                 title = (try? JSONDecoder().decode(String.self, from: Data(raw.utf8))) ?? raw
             }
             if line == "starred: true" { starred = true }
+            if line == "pinned: true" { pinned = true }
         }
         let about = (try? FileManager.default.attributesOfItem(atPath: path)) ?? [:]
         let modified = about[.modificationDate] as? Date ?? .distantPast
@@ -482,10 +487,13 @@ final class NoteStore: ObservableObject {
                            folders: folders, body: body, modified: modified, created: created!, noteID: noteID,
                            unreadable: read == nil, locked: locked, font: font, sharedID: sharedID,
                            sharedProtected: sharedProtected, open: opened != nil, wideChoice: wide)
+        found[path]?.pinned = pinned
         let subfolder = String(path.dropLast(3))
+        var subs: [String] = []
         for file in list(subfolder).files {
-            scanPage(subfolder + "/" + file, parent: path, folders: folders, into: &found)
+            subs.append(scanPage(subfolder + "/" + file, parent: path, folders: folders, into: &found))
         }
+        Self.limitPins(subs, in: &found)
         return path
     }
 
@@ -496,6 +504,32 @@ final class NoteStore: ObservableObject {
         }
         let body = lines[(end + 1)...].joined(separator: "\n").trimmingCharacters(in: .newlines)
         return (Array(lines[1..<end]), body)
+    }
+
+    // MARK: Pins
+
+    /// The most notes that can be pinned in one folder, or under one note.
+    static let pinLimit = 2
+
+    /// Of the notes pinned in one place, only the first two by title count; a
+    /// third, from a move or another device, is simply not pinned.
+    private static func limitPins(_ paths: [String], in found: inout [String: Page]) {
+        let pinned = paths.filter { found[$0]?.pinned == true }
+            .sorted { found[$0]!.title.localizedStandardCompare(found[$1]!.title) == .orderedAscending }
+        for path in pinned.dropFirst(pinLimit) { found[path]?.pinned = false }
+    }
+
+    /// Pinned notes first, by title, then the rest in their order.
+    static func pinnedFirst(_ paths: [String], in found: [String: Page]) -> [String] {
+        let pinned = paths.filter { found[$0]?.pinned == true }
+            .sorted { found[$0]!.title.localizedStandardCompare(found[$1]!.title) == .orderedAscending }
+        return pinned + paths.filter { found[$0]?.pinned != true }
+    }
+
+    /// Whether a note can be pinned: not a daily note, not in Templates.
+    func canPin(_ path: String) -> Bool {
+        guard let page = pages[path] else { return false }
+        return dailyDay(of: path) == nil && page.folders.first != "Templates"
     }
 
     // MARK: Sorting
@@ -512,6 +546,7 @@ final class NoteStore: ObservableObject {
             children[page.path] = order(for: String(page.path.dropLast(3)), titles: subs.map { found[$0]!.title })
                 .sorted(subs, title: { found[$0]!.title }, made: { found[$0]!.created },
                         edited: { found[$0]!.modified })
+            children[page.path] = Self.pinnedFirst(children[page.path] ?? [], in: found)
         }
     }
 
@@ -776,6 +811,24 @@ final class NoteStore: ObservableObject {
             guard lines.first == "---", let end = lines.dropFirst().firstIndex(of: "---") else { return }
             if let i = lines[..<end].firstIndex(of: "starred: true") { lines.remove(at: i) }
             else { lines.insert("starred: true", at: end) }
+        }
+    }
+
+    /// Pins a note to the top of its folder (or its parent note's sub-notes),
+    /// or lets it go. Two at most in one place.
+    @discardableResult
+    func togglePin(_ path: String) throws -> Change {
+        guard let page = pages[path] else { return Change() }
+        if !page.pinned {
+            guard canPin(path) else { throw PinError.notHere }
+            let here = pages.values.filter { $0.pinned && PageMover.parent($0.path) == PageMover.parent(path) }
+            if here.count >= Self.pinLimit { throw PinError.full }
+        }
+        // A pin isn't an edit.
+        return try rewrite(path, touching: false) { lines in
+            guard lines.first == "---", let end = lines.dropFirst().firstIndex(of: "---") else { return }
+            if let i = lines[..<end].firstIndex(of: "pinned: true") { lines.remove(at: i) }
+            else { lines.insert("pinned: true", at: end) }
         }
     }
 

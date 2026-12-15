@@ -565,6 +565,21 @@ expect(fails(.fixedFolder) { _ = try Library.renameFolder(lib + "/Templates", to
 expect(fails(.fixedFolder) { _ = try Library.deleteFolder(lib + "/Daily", root: lib) }, "fixed folder kept")
 try! fm.removeItem(atPath: made)
 
+// A folder's ID is a hidden file that stays with it.
+do {
+    let idFolder = try! Library.newFolder("IDTest", in: lib, root: lib)
+    expect(Library.folderID(idFolder) == nil, "a new folder has no ID yet")
+    let one = try! Library.ensureFolderID(idFolder)
+    expect(one.count == 10 && (try! Library.ensureFolderID(idFolder)) == one, "the ID is made once and kept")
+    expect(PageMover.isEmpty(idFolder), "the ID file doesn't make a folder non-empty")
+    let renamed = try! Library.renameFolder(idFolder, to: "IDTest2", root: lib)
+    expect(Library.folder(withID: one, root: lib) == lib + "/IDTest2", "the ID finds the folder after a rename")
+    for record in renamed.reversed() { try! PageMover.undo(record) }
+    expect(Library.folder(withID: one, root: lib) == idFolder && Library.folder(withID: "nope", root: lib) == nil, "found again after Undo; unknown ID finds nothing")
+    expect(BlockLinks.folderLink(id: one, name: "A [b]") == "[A \\[b\\]](emerson://folder/\(one))", "folder link text")
+    try! fm.removeItem(atPath: idFolder)
+}
+
 put("Notes.md", "Notes", "[x](Church/Other.md)")
 before = libSnapshot()
 let folderRecords = try! Library.renameFolder(lib + "/Church", to: "Ward", root: lib)

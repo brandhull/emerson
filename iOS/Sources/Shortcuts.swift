@@ -187,6 +187,7 @@ struct EmersonShortcuts: AppShortcutsProvider {
 /// for linking to a note from anywhere.
 ///
 ///     emerson://note/<note id>            open that note
+///     emerson://folder/<folder id>        open that folder
 ///     emerson://daily                     Daily; emerson://daily/2026-12-01 a day
 ///     emerson://tasks   emerson://notes   those tabs
 ///     emerson://search?q=words            search for words
@@ -204,6 +205,9 @@ enum EmersonLink {
         case "note":
             if let rest, let page = store.page(withID: rest) { nav.open(.note(page.path)) }
             else { nav.say("That note isn't here.") }
+        case "folder":
+            if let rest, let folder = Library.folder(withID: rest, root: store.root) { nav.show(.notes); nav.open(.folder(folder)) }
+            else { nav.say("That folder isn't here.") }
         case "daily":
             nav.show(.daily)
             if let rest, Day.date(rest) != nil { nav.day = rest }

@@ -368,6 +368,7 @@ struct FolderMenu: View {
         Button("New Folder…") { window.showNewFolder(in: path) }
         Button("Search in “\(name)”…") { window.showSearch(in: path) }
         if !Library.isFixed(path, root: store.root) {
+            Button("Copy Link to Folder") { window.copyFolderLink(path) }
             Divider()
             Button("Rename Folder…") { window.showRenameFolder(path) }
             Button("Move Folder to…") { window.showMoveFolder(path) }
@@ -408,7 +409,7 @@ private struct SidebarPage: View {
 
     private func row(opens: Binding<Bool>?) -> some View {
         SidebarLabel(title: store.pages[path]?.title ?? "", symbol: "doc.text", palette: palette,
-                     selected: selection == .page(path))
+                     selected: selection == .page(path), pinned: store.pages[path]?.pinned == true)
             .modifier(DropTarget(destination: .page(path), palette: palette, opens: opens))
             .tag(SidebarSelection.page(path))
             .contextMenu { PageMenu(path: path) }
@@ -423,6 +424,7 @@ private struct SidebarLabel: View {
     let symbol: String
     let palette: Palette
     let selected: Bool
+    var pinned = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -436,6 +438,10 @@ private struct SidebarLabel: View {
             (Text(title).fontWeight(.regular) + Text(count.map { " (\($0))" } ?? "").fontWeight(.light))
                 .foregroundStyle(selected ? AnyShapeStyle(.primary) : AnyShapeStyle(palette.text))
             Spacer(minLength: 0)
+            if pinned {
+                Image(systemName: "pin.fill").font(.system(size: 10))
+                    .foregroundStyle(selected ? AnyShapeStyle(.primary) : AnyShapeStyle(.tint))
+            }
         }
         .font(.body)
         .lineLimit(1)

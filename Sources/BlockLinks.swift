@@ -101,6 +101,18 @@ enum BlockLinks {
         return "[\(name)](emerson://note/\(noteID)#block-\(block))"
     }
 
+    /// The link to a folder, as written in a note.
+    static func folderLink(id: String, name: String) -> String {
+        let shown = name.replacingOccurrences(of: "[", with: "\\[").replacingOccurrences(of: "]", with: "\\]")
+        return "[\(shown)](emerson://folder/\(id))"
+    }
+
+    /// The link to a whole note, as written in a note.
+    static func link(noteID: String, title: String) -> String {
+        let name = title.replacingOccurrences(of: "[", with: "\\[").replacingOccurrences(of: "]", with: "\\]")
+        return "[\(name)](emerson://note/\(noteID))"
+    }
+
     /// The block named in an `emerson://note/…#block-…` link.
     static func block(in url: URL) -> String? {
         guard let fragment = url.fragment, fragment.hasPrefix("block-") else { return nil }

@@ -131,8 +131,16 @@ struct NoteRow: View {
             HStack(spacing: 14) {
                 PageIcon()
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(title ?? page.title).font(Typo.body).foregroundStyle(look.palette.text)
-                        .lineLimit(2)
+                    HStack(spacing: 6) {
+                        Text(title ?? page.title).font(Typo.body).foregroundStyle(look.palette.text)
+                            .lineLimit(2)
+                        if page.pinned {
+                            Image(systemName: "pin.fill").font(Typo.footnote).foregroundStyle(look.palette.accent)
+                                .padding(6).contentShape(Rectangle())
+                                .onTapGesture { nav.attempt { try store.togglePin(page.path) } }
+                                .accessibilityLabel("Pinned. Tap to unpin")
+                        }
+                    }
                     Text([date, context, preview.isEmpty ? "Empty note" : preview].compactMap { $0 }
                         .joined(separator: " · "))
                         .font(Typo.subheadline).foregroundStyle(look.palette.secondary).lineLimit(1)
@@ -200,6 +208,11 @@ struct NoteMenu: View {
             Button(page.starred ? "Remove Star" : "Star", systemImage: page.starred ? "star.slash" : "star") {
                 nav.attempt { try store.toggleStar(path) }
             }
+            if store.canPin(path) {
+                Button(page.pinned ? "Unpin" : "Pin to Top", systemImage: page.pinned ? "pin.slash" : "pin") {
+                    nav.attempt { try store.togglePin(path) }
+                }
+            }
             if page.parent == nil, store.isTemplate(path) {
                 Button("New Note from This", systemImage: "doc.badge.plus") {
                     nav.sheet = .newNote(folder: nil, template: path)
@@ -254,6 +267,12 @@ struct NoteMenu: View {
             } else {
                 if let rename { Button("Rename…", systemImage: "pencil", action: rename) }
                 Button("Move to…", systemImage: "folder") { nav.sheet = .move(path) }
+            }
+            if let id = page.noteID {
+                Button("Copy Link to Note", systemImage: "link") {
+                    UIPasteboard.general.string = BlockLinks.link(noteID: id, title: page.title)
+                    nav.say("Link copied")
+                }
             }
             ShareLink(item: SearchIndex.plainLines(page.body).joined(separator: "\n"), subject: Text(page.title)) {
                 Label("Share Text…", systemImage: "square.and.arrow.up")

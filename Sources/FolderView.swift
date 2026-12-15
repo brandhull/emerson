@@ -106,7 +106,7 @@ struct NoteList<First: View>: View {
 
     private func row(_ page: Page) -> some View {
         Button { window.openFromClick(page.path) } label: {
-            PageRow(path: page.path, title: page.title, palette: palette) { dates(page) }
+            PageRow(path: page.path, title: page.title, palette: palette, pins: true) { dates(page) }
         }
         .buttonStyle(.plain)
         .background(RoundedRectangle(cornerRadius: 7, style: .continuous)

@@ -540,10 +540,12 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSLa
         let path = self.path
         func add(_ title: String, _ run: @escaping () -> Void) { note.addItem(ActionItem(title, run)) }
         add("Open in New Tab") { window.open(path, newTab: true) }
+        add("Copy Link to Note") { window.copyNoteLink(path) }
         add("Show in Finder") { window.showInFinder(path) }
         add("Earlier Versions…") { window.showVersions(path) }
         note.addItem(.separator())
         add(page.starred ? "Remove Star" : "Star") { window.toggleStar(path) }
+        if store.canPin(path) { add(page.pinned ? "Unpin" : "Pin to Top") { window.togglePin(path) } }
         add("Move to…") { window.showMove(path) }
         add("Add Sub-note…") { window.showNewSubPage(path) }
         if store.dailyDay(of: path) == nil { add("Rename…") { window.showRename(path) } }

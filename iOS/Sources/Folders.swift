@@ -124,6 +124,13 @@ struct FolderMenu: View {
         Button("New Note Here", systemImage: "plus") { nav.sheet = .newNote(folder: path, template: nil) }
         Button("New Folder Here…", systemImage: "folder.badge.plus") { nav.sheet = .newFolder(in: path) }
         if !Library.isFixed(path, root: store.root) {
+            Button("Copy Link to Folder", systemImage: "link") {
+                nav.attempt {
+                    let id = try Library.ensureFolderID(path)
+                    UIPasteboard.general.string = BlockLinks.folderLink(id: id, name: (path as NSString).lastPathComponent)
+                    nav.say("Link copied")
+                }
+            }
             Button("Rename…", systemImage: "pencil") { nav.sheet = .renameFolder(path) }
             Button("Delete…", systemImage: "trash", role: .destructive) { nav.sheet = .deleteFolder(path) }
         }

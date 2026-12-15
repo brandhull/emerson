@@ -320,6 +320,7 @@ struct PageRow<Trailing: View>: View {
     let path: String
     let title: String
     let palette: Palette
+    var pins = false            // show the pin where this row can have one
     @ViewBuilder var trailing: Trailing
     @State private var hovering = false
 
@@ -330,7 +331,10 @@ struct PageRow<Trailing: View>: View {
         HStack(spacing: 9) {
             Thumbnail(palette: palette)
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.system(size: palette.size - 0.5, weight: .semibold)).foregroundStyle(palette.text)
+                HStack(spacing: 6) {
+                    Text(title).font(.system(size: palette.size - 0.5, weight: .semibold)).foregroundStyle(palette.text)
+                    if pins { PinButton(path: path, palette: palette, hovering: hovering) }
+                }
                 Text(preview.isEmpty ? "Preview of the note will be displayed here." : preview)
                     .font(.system(size: palette.size - 2))
                     .foregroundStyle(palette.secondary.opacity(preview.isEmpty ? 0.75 : 1))
@@ -349,8 +353,30 @@ struct PageRow<Trailing: View>: View {
 }
 
 extension PageRow where Trailing == EmptyView {
-    init(path: String, title: String, palette: Palette) {
-        self.init(path: path, title: title, palette: palette) { EmptyView() }
+    init(path: String, title: String, palette: Palette, pins: Bool = false) {
+        self.init(path: path, title: title, palette: palette, pins: pins) { EmptyView() }
+    }
+}
+
+/// The pushpin beside a note's title: blue and always there when pinned, a
+/// faint one while the pointer is over the row when it could be.
+struct PinButton: View {
+    @EnvironmentObject var store: NoteStore
+    @EnvironmentObject var window: WindowModel
+    let path: String
+    let palette: Palette
+    let hovering: Bool
+
+    var body: some View {
+        if let page = store.pages[path], store.canPin(path), page.pinned || hovering {
+            // A tap, not a Button: this sits inside the row's own button.
+            Image(systemName: page.pinned ? "pin.fill" : "pin")
+                .font(.system(size: palette.size - 3))
+                .foregroundStyle(page.pinned ? palette.accent : palette.secondary.opacity(0.55))
+                .padding(3).contentShape(Rectangle())
+                .onTapGesture { window.togglePin(path) }
+                .help(page.pinned ? "Unpin" : "Pin to the top")
+        }
     }
 }
 
@@ -846,7 +872,7 @@ struct PageContent: View {
                 if let task { window.toggleTask(page.path, index: task) }
             }
         case .subPage(let path, let title):
-            Button { window.openFromClick(path) } label: { PageRow(path: path, title: title, palette: palette) }
+            Button { window.openFromClick(path) } label: { PageRow(path: path, title: title, palette: palette, pins: true) }
                 .buttonStyle(.plain)
                 .contextMenu { PageMenu(path: path) }
                 // Drag a row above or below another to change the order.
@@ -1045,6 +1071,7 @@ struct PageMenu: View {
         Button("Edit") { window.edit(path) }
         Button("Open in New Tab") { window.open(path, newTab: true) }
         Button("Open in New Window") { openWindow(id: "page", value: path) }
+        Button("Copy Link to Note") { window.copyNoteLink(path) }
         Button("Show in Finder") { window.showInFinder(path) }
         Button("Earlier Versions…") { window.open(path); window.showVersions(path) }
         if store.pages[path]?.parent == nil, store.isTemplate(path) {
@@ -1052,6 +1079,7 @@ struct PageMenu: View {
         }
         Divider()
         Button(store.pages[path]?.starred == true ? "Remove Star" : "Star") { window.toggleStar(path) }
+        if store.canPin(path) { Button(store.pages[path]?.pinned == true ? "Unpin" : "Pin to Top") { window.togglePin(path) } }
         Button("Move to…") { window.showMove(path) }
         Button("Add Sub-note…") { window.open(path); window.showNewSubPage(path) }
         if let page = store.pages[path] {

@@ -187,7 +187,7 @@ enum PageMover {
 
     static func isEmpty(_ folder: String) -> Bool {
         guard let names = try? files.contentsOfDirectory(atPath: folder) else { return false }
-        return names.allSatisfy { $0 == ".DS_Store" }
+        return names.allSatisfy { $0 == ".DS_Store" || $0 == Library.folderMarker }
     }
 
     // MARK: Links

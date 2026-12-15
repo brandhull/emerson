@@ -63,6 +63,46 @@ enum Library {
         return counts
     }
 
+    // MARK: Folder IDs
+
+    /// A hidden file in a folder holding the folder's ID, so a link to the
+    /// folder follows it through renames, moves and Recently Deleted.
+    static let folderMarker = ".emerson-folder"
+
+    /// The folder's ID, if it has one.
+    static func folderID(_ folder: String) -> String? {
+        guard let text = try? String(contentsOfFile: folder + "/" + folderMarker, encoding: .utf8) else { return nil }
+        let id = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return id.range(of: #"^[a-z0-9]{6,16}$"#, options: .regularExpression) == nil ? nil : id
+    }
+
+    /// The folder's ID, giving it one the first time.
+    static func ensureFolderID(_ folder: String) throws -> String {
+        if let id = folderID(folder) { return id }
+        let letters = Array("abcdefghijklmnopqrstuvwxyz0123456789")
+        let id = String((0..<10).map { _ in letters.randomElement()! })
+        var failure: Error?
+        var blocked: NSError?
+        NSFileCoordinator().coordinate(writingItemAt: URL(fileURLWithPath: folder + "/" + folderMarker),
+                                       options: .forReplacing, error: &blocked) { target in
+            do { try (id + "\n").write(to: target, atomically: true, encoding: .utf8) } catch { failure = error }
+        }
+        if let failure = failure ?? blocked { throw failure }
+        return id
+    }
+
+    /// The folder with this ID, anywhere below `root`.
+    static func folder(withID id: String, root: String) -> String? {
+        guard let walk = files.enumerator(atPath: root) else { return nil }
+        for case let name as String in walk {
+            if name == binName { walk.skipDescendants(); continue }
+            guard name.hasSuffix("/" + folderMarker) || name == folderMarker else { continue }
+            let folder = root + (name == folderMarker ? "" : "/" + String(name.dropLast(folderMarker.count + 1)))
+            if folderID(folder) == id { return folder }
+        }
+        return nil
+    }
+
     /// The top folder and the ones Emerson finds by name.
     static func isFixed(_ folder: String, root: String) -> Bool {
         [root, root + "/Daily", root + "/Templates", bin(root)].contains(folder)

@@ -392,6 +392,38 @@ final class WindowModel: ObservableObject {
     /// Larger than this, linking is suggested over copying.
     static let bigFile: Int64 = 100_000_000
 
+    /// Puts a link to a folder on the clipboard. The folder is given an ID
+    /// (a hidden file inside it) the first time.
+    func copyFolderLink(_ path: String) {
+        guard !Library.isFixed(path, root: store?.root ?? "") else {
+            notice = Notice(text: "This folder can't be linked to.")
+            return
+        }
+        do {
+            let id = try Library.ensureFolderID(path)
+            let name = (path as NSString).lastPathComponent
+            let pasteboard = NSPasteboard.general
+            pasteboard.clearContents()
+            pasteboard.setString(BlockLinks.folderLink(id: id, name: name), forType: .string)
+            notice = Notice(text: "Link copied. Paste it into any note.")
+        } catch {
+            notice = Notice(text: "Couldn't link to this folder: \(error.localizedDescription)")
+        }
+    }
+
+    /// Puts a link to a whole note on the clipboard.
+    func copyNoteLink(_ path: String) {
+        guard let store, let page = store.pages[path] else { return }
+        guard let noteID = page.noteID else {
+            notice = Notice(text: "This note has no ID yet, so it can't be linked to.")
+            return
+        }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(BlockLinks.link(noteID: noteID, title: page.title), forType: .string)
+        notice = Notice(text: "Link copied. Paste it into any note.")
+    }
+
     /// Puts a link to one block of a note on the clipboard, giving the block a
     /// hidden mark in its file if it has none.
     func copyBlockLink(_ path: String, line: Int) {
@@ -454,6 +486,7 @@ final class WindowModel: ObservableObject {
     /// What `emerson://` links do, the same as on iPhone and iPad:
     ///
     ///     emerson://note/<note id>            open that note
+    ///     emerson://folder/<folder id>        open that folder
     ///     emerson://daily[/2026-12-01]        Daily Notes, on today or a day
     ///     emerson://tasks                     Daily Notes on today (tasks due)
     ///     emerson://notes                     Quick Open
@@ -468,6 +501,9 @@ final class WindowModel: ObservableObject {
         switch action {
         case "note":
             if let page = store.page(withID: url.lastPathComponent) { open(page.path, block: BlockLinks.block(in: url)) }
+        case "folder":
+            if let folder = Library.folder(withID: url.lastPathComponent, root: store.root) { open(folder) }
+            else { notice = Notice(text: "That folder isn't here.") }
         case "daily":
             openDaily(on: rest.flatMap { Day.date($0) != nil ? $0 : nil })
         case "tasks": openTasks()
@@ -699,6 +735,10 @@ final class WindowModel: ObservableObject {
     /// Moves a sub-note's row to where another's is (dragged in a note's page).
     func moveSubNoteRow(in path: String, row: String, beside other: String, below: Bool) {
         make("Move Sub-note") { try $0.moveSubNoteRow(path, row: row, beside: other, below: below) }
+    }
+
+    func togglePin(_ path: String) {
+        make(store?.pages[path]?.pinned == true ? "Unpin" : "Pin to Top") { try $0.togglePin(path) }
     }
 
     func toggleStar(_ path: String) {
@@ -1122,6 +1162,7 @@ struct RootView: View {
                         // Anywhere on the note, blank space included (rows and
                         // tasks keep their own menus).
                         Button("Edit") { window.edit(page.path) }
+                        Button("Copy Link to Note") { window.copyNoteLink(page.path) }
                         Button("Move to…") { window.showMove(page.path) }
                         Button("Delete", role: .destructive) { window.delete(page.path) }
                         Button("Add Sub-note…") { window.showNewSubPage(page.path) }
