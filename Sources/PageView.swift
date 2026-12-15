@@ -368,12 +368,18 @@ struct PinButton: View {
     let hovering: Bool
 
     var body: some View {
-        if let page = store.pages[path], store.canPin(path), page.pinned || hovering {
+        if let page = store.pages[path], store.canPin(path) {
+            let shown = page.pinned || hovering
+            // Always laid out, only faded in, and a fixed size shorter than the
+            // title's line, so a row never changes height as the pointer passes.
             // A tap, not a Button: this sits inside the row's own button.
             Image(systemName: page.pinned ? "pin.fill" : "pin")
-                .font(.system(size: palette.size - 3))
+                .font(.system(size: palette.size - 4))
                 .foregroundStyle(page.pinned ? palette.accent : palette.secondary.opacity(0.55))
-                .padding(3).contentShape(Rectangle())
+                .frame(width: 16, height: 14)
+                .contentShape(Rectangle())
+                .opacity(shown ? 1 : 0)
+                .allowsHitTesting(shown)
                 .onTapGesture { window.togglePin(path) }
                 .help(page.pinned ? "Unpin" : "Pin to the top")
         }
