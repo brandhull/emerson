@@ -270,7 +270,7 @@ struct NoteMenu: View {
             }
             if let id = page.noteID {
                 Button("Copy Link to Note", systemImage: "link") {
-                    UIPasteboard.general.string = BlockLinks.link(noteID: id, title: page.title)
+                    UIPasteboard.general.string = "emerson://note/\(id)"
                     nav.say("Link copied")
                 }
             }

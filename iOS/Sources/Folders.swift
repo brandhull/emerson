@@ -127,7 +127,7 @@ struct FolderMenu: View {
             Button("Copy Link to Folder", systemImage: "link") {
                 nav.attempt {
                     let id = try Library.ensureFolderID(path)
-                    UIPasteboard.general.string = BlockLinks.folderLink(id: id, name: (path as NSString).lastPathComponent)
+                    UIPasteboard.general.string = "emerson://folder/\(id)"
                     nav.say("Link copied")
                 }
             }

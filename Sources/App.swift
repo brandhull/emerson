@@ -401,11 +401,10 @@ final class WindowModel: ObservableObject {
         }
         do {
             let id = try Library.ensureFolderID(path)
-            let name = (path as NSString).lastPathComponent
             let pasteboard = NSPasteboard.general
             pasteboard.clearContents()
-            pasteboard.setString(BlockLinks.folderLink(id: id, name: name), forType: .string)
-            notice = Notice(text: "Link copied. Paste it into any note.")
+            pasteboard.setString("emerson://folder/\(id)", forType: .string)
+            notice = Notice(text: "Link copied.")
         } catch {
             notice = Notice(text: "Couldn't link to this folder: \(error.localizedDescription)")
         }
@@ -420,8 +419,8 @@ final class WindowModel: ObservableObject {
         }
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
-        pasteboard.setString(BlockLinks.link(noteID: noteID, title: page.title), forType: .string)
-        notice = Notice(text: "Link copied. Paste it into any note.")
+        pasteboard.setString("emerson://note/\(noteID)", forType: .string)
+        notice = Notice(text: "Link copied.")
     }
 
     /// Puts a link to one block of a note on the clipboard, giving the block a
