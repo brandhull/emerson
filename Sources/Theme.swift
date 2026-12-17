@@ -114,6 +114,9 @@ extension Color {
 struct Palette {
     var c: ThemeColors
     var size: Double
+    /// How much bigger or smaller than the usual 15-point text this is, for the
+    /// side panel and calendar, which follow the text size too.
+    var scale: Double { size / 15 }
     var background: Color { Color(hex: c.background) }
     var panel: Color { Color(hex: c.panel) }
     var text: Color { Color(hex: c.text) }

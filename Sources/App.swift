@@ -549,10 +549,21 @@ final class WindowModel: ObservableObject {
         panel.allowedContentTypes = [.html]
         panel.nameFieldStringValue = page.title.replacingOccurrences(of: "/", with: "-") + ".html"
         panel.message = "Saves the note as one web page that opens in any browser."
+        // How the page's web links open, remembered for next time.
+        let choice = NSPopUpButton(frame: .zero, pullsDown: false)
+        choice.addItems(withTitles: ["The same tab", "A new tab"])
+        choice.selectItem(at: UserDefaults.standard.bool(forKey: "webLinksNewTab") ? 1 : 0)
+        let label = NSTextField(labelWithString: "Links open in:")
+        let accessory = NSStackView(views: [label, choice])
+        accessory.spacing = 8
+        accessory.edgeInsets = NSEdgeInsets(top: 8, left: 0, bottom: 8, right: 0)
+        panel.accessoryView = accessory
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        let newTab = choice.indexOfSelectedItem == 1
+        UserDefaults.standard.set(newTab, forKey: "webLinksNewTab")
         let html = WebPage.html(Export.Source(path: page.path, title: page.title, body: page.body),
                                 includeSubNotes: true, picture: { WebShare.picture($0) }, subPage: source,
-                                serif: page.shownFont == .serif, theme: WebShare.theme)
+                                serif: page.shownFont == .serif, theme: WebShare.theme, linksInNewTab: newTab)
         do {
             try html.write(to: url, atomically: true, encoding: .utf8)
             NSWorkspace.shared.open(url)
@@ -1142,7 +1153,7 @@ struct RootView: View {
         let page = window.current.flatMap { store.pages[$0] }
         NavigationSplitView(columnVisibility: $window.columns) {
             Sidebar(palette: palette)
-                .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 340)
+                .navigationSplitViewColumnWidth(min: 200 * max(palette.scale, 1), ideal: 240 * max(palette.scale, 1), max: 340 * max(palette.scale, 1))
         } detail: {
             VStack(spacing: 0) {
                 if window.tabs.count > 1 { tabBar(palette) }

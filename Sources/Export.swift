@@ -21,6 +21,22 @@ enum Export {
     private static func section(_ page: Source, level: Int, pictures: Bool, subPage: ((String) -> Source?)?,
                                 seen: inout Set<String>) -> [String] {
         seen.insert(page.path)
+        let (text, subs) = clean(page, pictures: pictures, row: nil)
+        var result = [String(repeating: "#", count: min(level, 4)) + " " + page.title]
+        if !text.isEmpty { result.append(text) }
+        guard let subPage else { return result }
+        for path in subs where !seen.contains(path) {
+            if let sub = subPage(path) {
+                result += section(sub, level: level + 1, pictures: pictures, subPage: subPage, seen: &seen)
+            }
+        }
+        return result
+    }
+
+    /// A note's words made ready to leave, and the paths of its sub-note rows.
+    /// With `row` the rows stay where they are, each as the line `row` gives
+    /// for it (none drops the row); without it they are taken out.
+    private static func clean(_ page: Source, pictures: Bool, row: ((String) -> String?)?) -> (text: String, subs: [String]) {
         let lines = page.body.components(separatedBy: "\n")
         let code = TaskLines.codeLines(lines)
         let folder = (page.path as NSString).deletingLastPathComponent
@@ -37,7 +53,12 @@ enum Export {
         for (i, line) in lines.enumerated() {
             if code.contains(i) { kept.append(line); dropped = false; continue }
             if let target = PageMover.cardTarget(line), target.hasPrefix(base + "/") {
-                subs.append(PageMover.normalized(folder + "/" + target))
+                let path = PageMover.normalized(folder + "/" + target)
+                subs.append(path)
+                if let row {
+                    if let marker = row(path) { kept += ["", marker, ""] }
+                    continue
+                }
                 dropped = true
                 continue
             }
@@ -61,15 +82,48 @@ enum Export {
         let text = kept.joined(separator: "\n")
             .replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
             .trimmingCharacters(in: .newlines)
-        var result = [String(repeating: "#", count: min(level, 4)) + " " + page.title]
-        if !text.isEmpty { result.append(text) }
-        guard let subPage else { return result }
-        for path in subs where !seen.contains(path) {
-            if let sub = subPage(path) {
-                result += section(sub, level: level + 1, pictures: pictures, subPage: subPage, seen: &seen)
+        return (text, subs)
+    }
+
+    /// One note of a tree: its own words, with a marker line (`@@sub:3@@`) where
+    /// each sub-note row sat, for a web page that keeps each note on its own page.
+    struct Node {
+        var id: Int
+        var parent: Int?
+        var title: String
+        var markdown: String
+        var preview: String
+    }
+
+    /// A note and every sub-note below it, as separate pages. The first is the
+    /// note itself (id 0).
+    static func tree(_ page: Source, subPage: @escaping (String) -> Source?) -> [Node] {
+        var ids: [String: Int] = [page.path: 0]
+        var next = 1
+        var nodes: [Int: Node] = [:]
+        func visit(_ source: Source, parent: Int?) {
+            let id = ids[source.path]!
+            nodes[id] = Node(id: id, parent: parent, title: source.title, markdown: "", preview: "")
+            let (text, subs) = clean(source, pictures: true) { path in
+                if ids[path] == nil {
+                    guard subPage(path) != nil else { return nil }
+                    ids[path] = next
+                    next += 1
+                }
+                return "@@sub:\(ids[path]!)@@"
+            }
+            let words = plainText(text.components(separatedBy: "\n").filter { !$0.hasPrefix("@@sub:") && !$0.hasPrefix("![") }
+                .joined(separator: "\n"))
+                .components(separatedBy: "\n").first { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? ""
+            nodes[id]?.markdown = (text.isEmpty ? "" : text)
+            nodes[id]?.preview = words.count > 110 ? String(words.prefix(110)) + "…" : words
+            for path in subs {
+                guard let child = ids[path], nodes[child] == nil, let sub = subPage(path) else { continue }
+                visit(sub, parent: id)
             }
         }
-        return result
+        visit(page, parent: nil)
+        return nodes.values.sorted { $0.id < $1.id }
     }
 
     /// The same words without markdown marks, for pasting anywhere.

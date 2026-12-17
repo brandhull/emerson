@@ -63,6 +63,20 @@ enum Library {
         return counts
     }
 
+    /// Whether iCloud still holds a note this device doesn't have yet: a hidden
+    /// ".name.icloud" stand-in sits where it will land, or the file is there
+    /// with no words downloaded. Making a note of that name now would make a
+    /// second one.
+    static func isComingFromICloud(_ path: String) -> Bool {
+        let url = URL(fileURLWithPath: path)
+        let stand = url.deletingLastPathComponent().appendingPathComponent("." + url.lastPathComponent + ".icloud").path
+        if files.fileExists(atPath: stand) {
+            try? files.startDownloadingUbiquitousItem(at: url)
+            return true
+        }
+        return false
+    }
+
     // MARK: Folder IDs
 
     /// A hidden file in a folder holding the folder's ID, so a link to the

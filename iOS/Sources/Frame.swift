@@ -184,6 +184,31 @@ struct Floating<S: Shape>: ViewModifier {
     }
 }
 
+/// While notes are still coming down from iCloud: a quiet count at the top,
+/// over the notes that are already here.
+struct SyncBanner: View {
+    @EnvironmentObject var look: Look
+    @EnvironmentObject var session: Session
+
+    var body: some View {
+        if let sync = session.syncing {
+            VStack(spacing: 6) {
+                Text("Getting notes from iCloud · \(sync.done.formatted()) of \(sync.total.formatted())")
+                    .font(.footnote.monospacedDigit()).foregroundStyle(look.palette.secondary)
+                ProgressView(value: Double(sync.done), total: Double(max(sync.total, 1)))
+                    .tint(look.palette.accent).frame(width: 180)
+            }
+            .padding(.horizontal, 18).padding(.vertical, 10)
+            .background(look.palette.panel, in: Capsule())
+            .shadow(color: .black.opacity(0.18), radius: 10, y: 3)
+            .padding(.top, 6)
+            .allowsHitTesting(false)
+            .transition(.move(edge: .top).combined(with: .opacity))
+            .animation(.snappy, value: sync)
+        }
+    }
+}
+
 struct ToastView: View {
     @EnvironmentObject var look: Look
     @EnvironmentObject var nav: Nav

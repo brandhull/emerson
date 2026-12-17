@@ -355,9 +355,9 @@ private struct DailyRail: View {
     var body: some View {
         ScrollView {
             MonthCalendar(month: $month, selected: focus, marked: store.dailyDays, palette: palette) { pick($0) }
-                .padding(16)
+                .padding(16 * palette.scale)
         }
-        .frame(width: 250)
+        .frame(width: 250 * palette.scale)
     }
 }
 
@@ -458,6 +458,8 @@ struct MonthCalendar: View {
     var unavailable: Set<String> = []   // days that can't be picked
     let palette: Palette
     let pick: (String) -> Void
+    /// Grows with the text size, like the side panel.
+    private var k: Double { palette.scale }
 
     var body: some View {
         let today = Day.today
@@ -465,16 +467,16 @@ struct MonthCalendar: View {
         VStack(spacing: 6) {
             HStack(spacing: 4) {
                 Text(Day.format(month + "-01", "MMMM yyyy"))
-                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(palette.text)
+                    .font(.system(size: 13 * k, weight: .semibold)).foregroundStyle(palette.text)
                 Spacer()
                 arrow("chevron.left", "Previous month", -1)
                 arrow("chevron.right", "Next month", 1)
             }
-            .padding(.leading, 6)
+            .padding(.leading, 6 * k)
             HStack(spacing: 0) {
                 ForEach(Array(["S", "M", "T", "W", "T", "F", "S"].enumerated()), id: \.offset) { _, name in
-                    Text(name).font(.system(size: 10, weight: .semibold)).foregroundStyle(palette.secondary)
-                        .frame(width: 30)
+                    Text(name).font(.system(size: 10 * k, weight: .semibold)).foregroundStyle(palette.secondary)
+                        .frame(width: 30 * k)
                 }
             }
             VStack(spacing: 2) {
@@ -484,20 +486,20 @@ struct MonthCalendar: View {
                             if let day = cells.indices.contains(week * 7 + weekday) ? cells[week * 7 + weekday] : nil {
                                 cell(day, today: today)
                             } else {
-                                Color.clear.frame(width: 30, height: 34)
+                                Color.clear.frame(width: 30 * k, height: 34 * k)
                             }
                         }
                     }
                 }
             }
         }
-        .frame(width: 210)
+        .frame(width: 210 * k)
     }
 
     private func arrow(_ symbol: String, _ label: String, _ by: Int) -> some View {
         Button { month = Day.adding(months: by, to: month) } label: {
-            Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).foregroundStyle(palette.secondary)
-                .frame(width: 24, height: 24).contentShape(Rectangle())
+            Image(systemName: symbol).font(.system(size: 11 * k, weight: .semibold)).foregroundStyle(palette.secondary)
+                .frame(width: 24 * k, height: 24 * k).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
@@ -509,13 +511,13 @@ struct MonthCalendar: View {
         return Button { pick(day) } label: {
             VStack(spacing: 2) {
                 Text(String(Int(day.suffix(2)) ?? 0))
-                    .font(.system(size: 12, weight: isToday || hasNote ? .semibold : .regular))
+                    .font(.system(size: 12 * k, weight: isToday || hasNote ? .semibold : .regular))
                     .foregroundStyle(isToday ? Color.white : palette.text.opacity(hasNote ? 1 : 0.75))
-                    .frame(width: 24, height: 24)
+                    .frame(width: 24 * k, height: 24 * k)
                     .background(Circle().fill(isToday ? palette.accent : day == selected ? palette.accent.opacity(0.22) : .clear))
-                Circle().fill(hasNote ? palette.accent : .clear).frame(width: 4, height: 4)
+                Circle().fill(hasNote ? palette.accent : .clear).frame(width: 4 * k, height: 4 * k)
             }
-            .frame(width: 30, height: 34)
+            .frame(width: 30 * k, height: 34 * k)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

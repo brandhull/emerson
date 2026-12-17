@@ -16,6 +16,10 @@ final class Session: ObservableObject {
     @Published private(set) var store: NoteStore?
     @Published private(set) var nav: Nav?
     @Published var problem: String?
+    /// Notes still coming from iCloud, while the app is already showing the rest.
+    @Published private(set) var syncing: Syncing?
+
+    struct Syncing: Equatable { var done: Int; var total: Int }
     /// The folder being used, for Settings to name.
     @Published private(set) var folderName = ""
     @Published private(set) var invented = false
@@ -27,7 +31,10 @@ final class Session: ObservableObject {
 
     static let shared = Session()
 
-    private init() { start() }
+    private init() {
+        NoteStore.skipsUndownloaded = true
+        start()
+    }
 
     // MARK: Starting
 
@@ -111,6 +118,8 @@ final class Session: ObservableObject {
         nav = nil
         scoped?.stopAccessingSecurityScopedResource()
         scoped = nil
+        nudge?.cancel()
+        syncing = nil
         UserDefaults.standard.removeObject(forKey: Self.bookmarkKey)
         UserDefaults.standard.set(false, forKey: Self.inventedKey)
         UserDefaults.standard.set(false, forKey: Self.containerKey)
@@ -121,27 +130,11 @@ final class Session: ObservableObject {
     // MARK: Getting the notes here
 
     /// A folder in iCloud Drive may hold notes this device hasn't downloaded.
-    /// Asks for them all first, with a count, so opening isn't left waiting on
-    /// the network note by note.
-    private var preparing: Task<Void, Never>?
-
+    /// The notes open at once with what is here; the rest are asked for in the
+    /// background (`keepFetching`), a banner counts them, and each appears as
+    /// it lands.
     private func prepare(_ url: URL) {
-        stage = .preparing(done: 0, total: 0)
-        preparing = Task {
-            await Downloader.fetchAll(in: url) { [weak self] done, total in
-                self?.stage = .preparing(done: done, total: total)
-            }
-            guard case .preparing = stage else { return }
-            open(path: url.path, name: url.lastPathComponent)
-        }
-    }
-
-    /// Stops waiting for iCloud and opens what is here; the rest keeps
-    /// arriving, since `keepFetching` goes on asking for it.
-    func openNow() {
-        guard case .preparing = stage, let path = scoped?.path else { return }
-        preparing?.cancel()
-        open(path: path, name: URL(fileURLWithPath: path).lastPathComponent)
+        open(path: url.path, name: url.lastPathComponent)
     }
 
     /// iCloud puts a changed note on this device only when something asks for it.
@@ -176,12 +169,25 @@ final class Session: ObservableObject {
         nudge?.cancel()
         guard url.path.contains("Mobile Documents") || url.path.contains("CloudDocs") || scoped != nil else { return }
         nudge = Task { [weak self] in
+            var total = 0                    // the most that were waiting at once, for the banner
+            var asked: Set<URL> = []
+            var lastAll = Date.distantPast
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(4))
                 let waiting = await Task.detached { Downloader.missing(in: url) }.value
-                for file in waiting { try? FileManager.default.startDownloadingUbiquitousItem(at: file) }
+                // Each is asked for once, and all again every half minute.
+                let again = Date().timeIntervalSince(lastAll) > 30
+                for file in waiting where again || !asked.contains(file) {
+                    try? FileManager.default.startDownloadingUbiquitousItem(at: file)
+                    asked.insert(file)
+                }
+                if again { lastAll = Date() }
+                if waiting.isEmpty { total = 0; asked = [] }
+                total = max(total, waiting.count)
+                let now = waiting.isEmpty || total < 3 ? nil : Syncing(done: total - waiting.count, total: total)
+                if self?.syncing != now { self?.syncing = now }
                 // Always looked at again, so a note changed on another device shows without waiting.
                 self?.store?.lookAgain()
+                try? await Task.sleep(for: .seconds(waiting.isEmpty ? 4 : 2))
             }
         }
     }
@@ -308,25 +314,6 @@ enum Downloader {
         for file in files {
             var blocked: NSError?
             NSFileCoordinator().coordinate(readingItemAt: file, options: [], error: &blocked) { _ in }
-        }
-    }
-
-    static func fetchAll(in folder: URL, progress: @escaping @MainActor (Int, Int) -> Void) async {
-        let start = await Task.detached { missing(in: folder) }.value
-        guard !start.isEmpty else { return }
-        for url in start { try? FileManager.default.startDownloadingUbiquitousItem(at: url) }
-        let total = start.count
-        // Stops waiting once nothing has arrived for half a minute (the rest
-        // goes on arriving after the notes open), or after ten minutes.
-        let until = Date().addingTimeInterval(600)
-        var best = total, lastGain = Date()
-        while Date() < until, !Task.isCancelled {
-            let left = await Task.detached { missing(in: folder) }.value.count
-            await progress(max(total - left, 0), total)
-            if left == 0 { return }
-            if left < best { best = left; lastGain = Date() }
-            else if Date().timeIntervalSince(lastGain) > 30 { return }
-            try? await Task.sleep(for: .seconds(1))
         }
     }
 }

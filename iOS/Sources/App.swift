@@ -75,6 +75,7 @@ struct Root: View {
         .onOpenURL { EmersonLink.open($0, store: store, nav: nav) }
         .onReceive(NotificationCenter.default.publisher(for: .emersonRecord)) { _ in startRecordingIfAsked() }
         .overlay(alignment: .bottom) { ToastView() }
+        .overlay(alignment: .top) { SyncBanner() }
         .tint(look.palette.accent)
         .sheet(item: $nav.sheet) { sheet in
             SheetContent(sheet: sheet)

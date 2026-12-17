@@ -16,21 +16,9 @@ struct Welcome: View {
                 .padding(.bottom, 18)
             Text("Emerson").font(Typo.largeTitle.bold()).foregroundStyle(palette.text)
             switch session.stage {
-            case .preparing(let done, let total):
-                Text(total == 0 ? "Opening your notes…" : "Getting your notes from iCloud…")
-                    .font(Typo.body).foregroundStyle(palette.secondary).padding(.top, 8)
-                if total > 0 {
-                    ProgressView(value: Double(done), total: Double(max(total, 1))).padding(.top, 20)
-                    Text("\(done) of \(total)").font(Typo.footnote.monospacedDigit()).foregroundStyle(palette.secondary)
-                        .padding(.top, 6)
-                    Button { session.openNow() } label: {
-                        Text("Open Now").font(Typo.body.weight(.medium)).foregroundStyle(palette.accent)
-                            .frame(maxWidth: .infinity, minHeight: 48)
-                    }
-                    .buttonStyle(.plain).padding(.top, 20)
-                } else {
-                    ProgressView().padding(.top, 20)
-                }
+            case .preparing:
+                Text("Opening your notes…").font(Typo.body).foregroundStyle(palette.secondary).padding(.top, 8)
+                ProgressView().padding(.top, 20)
             default:
                 Text("Emerson keeps your notes in its own folder in iCloud Drive, shared with your Mac and other devices. You can also pick a folder of your own.")
                     .font(Typo.body).foregroundStyle(palette.secondary).padding(.top, 8)

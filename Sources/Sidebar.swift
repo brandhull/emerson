@@ -46,7 +46,7 @@ struct Sidebar: View {
     private var foldersHeading: some View {
         HStack(spacing: 6) {
             if store.tree.folders.contains(where: { $0.path != store.templatesFolder }) {
-                Text("Folders").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).fixedSize()
+                Text("Folders").font(.system(size: 12 * palette.scale, weight: .semibold)).foregroundStyle(.secondary).fixedSize()
             }
             SortControl(folder: window.sortFolder ?? store.root, palette: palette)
         }
@@ -88,7 +88,7 @@ struct Sidebar: View {
                          selected: selection.wrappedValue == .folder(store.root))
                 .tag(SidebarSelection.folder(store.root))
             if !store.starred.isEmpty {
-                Section("Starred", isExpanded: $starredExpanded) {
+                Section(isExpanded: $starredExpanded) {
                     ForEach(store.starred) { page in
                         SidebarLabel(title: page.title, symbol: "star", palette: palette,
                                      selected: selection.wrappedValue == .starred(page.path))
@@ -96,6 +96,8 @@ struct Sidebar: View {
                             .contextMenu { PageMenu(path: page.path) }
                             .itemProvider { Dragging.begin(page.path) }
                     }
+                } header: {
+                    Text("Starred").font(.system(size: 12 * palette.scale, weight: .semibold))
                 }
             }
             // The heading is an ordinary row. As a section header, the system
@@ -175,7 +177,7 @@ struct SortControl: View {
         let order = store.order(in: folder)
         HStack(spacing: 6) {
             if named {
-                Text(name).font(.system(size: 10)).foregroundStyle(palette.secondary.opacity(0.8))
+                Text(name).font(.system(size: 10 * palette.scale)).foregroundStyle(palette.secondary.opacity(0.8))
                     .lineLimit(1).help("The sort buttons apply to \(name)")
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
@@ -202,19 +204,19 @@ struct SortControl: View {
         return Button { store.chooseOrder(key, in: folder) } label: {
             Group {
                 if key == .date {
-                    Image(systemName: "calendar").font(.system(size: 12, weight: .medium))
+                    Image(systemName: "calendar").font(.system(size: 12 * palette.scale, weight: .medium))
                 } else {
-                    Text("A–Z").font(.system(size: 10, weight: .semibold, design: .rounded)).fixedSize()
+                    Text("A–Z").font(.system(size: 10 * palette.scale, weight: .semibold, design: .rounded)).fixedSize()
                 }
             }
             .foregroundStyle(active ? palette.accent : palette.secondary)
-            .frame(width: 38, height: 23)
+            .frame(width: 38 * palette.scale, height: 23 * palette.scale)
             .background(RoundedRectangle(cornerRadius: 5, style: .continuous)
                 .fill(active ? palette.accent.opacity(0.2) : .clear))
             .overlay(alignment: .topTrailing) {
                 if active {
                     Image(systemName: order.ascending ? "arrow.up" : "arrow.down")
-                        .font(.system(size: 7, weight: .heavy)).foregroundStyle(palette.accent)
+                        .font(.system(size: 7 * palette.scale, weight: .heavy)).foregroundStyle(palette.accent)
                         .padding(.top, 1.5).padding(.trailing, 1.5)
                 }
             }
@@ -432,18 +434,18 @@ private struct SidebarLabel: View {
                 // A selected icon takes the text's color, which the system
                 // keeps readable on a blue selection.
                 .foregroundStyle(selected ? AnyShapeStyle(.primary) : AnyShapeStyle(.tint))
-                .frame(width: 22)
+                .frame(width: 22 * palette.scale)
             // The system picks the selected row's text color, which depends on
             // light or dark and on whether the window is in front.
             (Text(title).fontWeight(.regular) + Text(count.map { " (\($0))" } ?? "").fontWeight(.light))
                 .foregroundStyle(selected ? AnyShapeStyle(.primary) : AnyShapeStyle(palette.text))
             Spacer(minLength: 0)
             if pinned {
-                Image(systemName: "pin.fill").font(.system(size: 10))
+                Image(systemName: "pin.fill").font(.system(size: 10 * palette.scale))
                     .foregroundStyle(selected ? AnyShapeStyle(.primary) : AnyShapeStyle(.tint))
             }
         }
-        .font(.body)
+        .font(.system(size: 13 * palette.scale))
         .lineLimit(1)
         .contentShape(Rectangle())
         .help(title + (count.map { " (\($0))" } ?? ""))

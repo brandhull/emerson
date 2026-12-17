@@ -19,17 +19,50 @@ enum WebPage {
 
     /// The page for a note. `picture` reads a picture's bytes (shrunk to a
     /// sensible size by the caller); `subPage` finds a sub-note by its path.
-    static func html(_ page: Export.Source, includeSubNotes: Bool, picture: (Media.Picture) -> Picture?,
-                     subPage: ((String) -> Export.Source?)? = nil, serif: Bool = false, theme: Theme = .auto) -> String {
-        let markdown = Export.markdown(page, pictures: true, subPage: includeSubNotes ? subPage : nil)
+    static func html(_ page: Export.Source, includeSubNotes: Bool, picture: @escaping (Media.Picture) -> Picture?,
+                     subPage: ((String) -> Export.Source?)? = nil, serif: Bool = false, theme: Theme = .auto, linksInNewTab: Bool = false) -> String {
         var spent = 0
-        let content = blocks(markdown, title: page.title, picture: { found in
+        let take: (Media.Picture) -> Picture? = { found in
             guard spent < pictureBudget, let p = picture(found) else { return nil }
             spent += p.data.count
             return p
-        })
-        return document(title: page.title, content: content, serif: serif, theme: theme)
+        }
+        // A note with sub-notes becomes a page for each, joined by rows and a
+        // back link, all in the one file.
+        if includeSubNotes, let subPage {
+            let nodes = Export.tree(page, subPage: subPage)
+            if nodes.count > 1 {
+                let rows = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, (title: $0.title, preview: $0.preview)) })
+                let sections = nodes.map { node -> String in
+                    let back = node.parent.map { "<a class=\"back\" href=\"#n\($0)\">\u{2039} \(escape(rows[$0]?.title ?? ""))</a>\n" } ?? ""
+                    return "<section class=\"page\" id=\"n\(node.id)\" data-title=\"\(escape(node.title))\">\n" + back
+                        + blocks(node.markdown, title: node.title, picture: take, rows: rows) + "\n</section>"
+                }
+                return document(title: page.title, content: newTab(sections.joined(separator: "\n"), linksInNewTab) + pageScript + noscript,
+                                serif: serif, theme: theme)
+            }
+        }
+        let markdown = Export.markdown(page, pictures: true, subPage: includeSubNotes ? subPage : nil)
+        let content = blocks(markdown, title: page.title, picture: take)
+        return document(title: page.title, content: newTab(content, linksInNewTab), serif: serif, theme: theme)
     }
+
+    /// Web links open in a new tab if asked (the page's own rows and back links
+    /// never carry this mark, so they stay in the page).
+    private static func newTab(_ content: String, _ on: Bool) -> String {
+        on ? content.replacingOccurrences(of: "rel=\"noopener nofollow\">", with: "target=\"_blank\" rel=\"noopener nofollow\">") : content
+    }
+
+    /// Shows the page the address names (`#n3`), the first if none.
+    static let pageScript = """
+    <script>(function(){function show(){var h=location.hash.slice(1)||"n0",s=document.getElementById(h);
+    if(!s||!s.classList.contains("page"))s=document.getElementById("n0");
+    document.querySelectorAll(".page").forEach(function(p){p.classList.toggle("on",p===s)});
+    document.title=s.dataset.title;window.scrollTo(0,0)}
+    window.addEventListener("hashchange",show);show()})();</script>
+    """
+    /// Without scripts every page shows, one after another.
+    static let noscript = "<noscript><style>.page{display:block!important;margin-bottom:3rem}</style></noscript>"
 
     /// What a viewer sees first: their own device's choice, or light or dark as
     /// the sharer set it. The viewer's button overrides it, and is remembered.
@@ -87,12 +120,19 @@ enum WebPage {
     img{max-width:100%;height:auto;border-radius:8px;display:block;margin:1rem 0}
     .video{position:relative;aspect-ratio:16/9;margin:1.2rem 0}.video iframe{position:absolute;inset:0;width:100%;height:100%;border:0;border-radius:10px}
     .missing{color:var(--quiet);font-style:italic}
+    .page{display:none}.page.on{display:block}
+    .back{display:inline-block;margin:0 0 1.1rem;color:var(--quiet);text-decoration:none;font-size:.9rem}.back:hover{color:var(--link)}
+    .row{display:flex;gap:1rem;align-items:center;padding:.5rem .6rem;margin:.1rem -.6rem;border-radius:10px;text-decoration:none;color:var(--fg)}.row:hover{background:var(--tint)}
+    .thumb{flex:none;width:28px;height:36px;border-radius:4px;background:var(--code);background-image:linear-gradient(var(--quiet),var(--quiet)),linear-gradient(var(--line),var(--line)),linear-gradient(var(--line),var(--line));background-size:14px 2px,20px 2px,16px 2px;background-position:4px 8px,4px 15px,4px 20px;background-repeat:no-repeat}
+    .rtext{min-width:0}.rtitle{display:block;font-weight:600;line-height:1.3}.rprev{display:block;color:var(--quiet);font-size:.85rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     footer{margin-top:3rem;color:var(--quiet);font-size:.8rem}
     """
 
     // MARK: Blocks
 
-    static func blocks(_ markdown: String, title: String, picture: (Media.Picture) -> Picture?) -> String {
+    typealias Rows = [Int: (title: String, preview: String)]
+
+    static func blocks(_ markdown: String, title: String, picture: (Media.Picture) -> Picture?, rows: Rows = [:]) -> String {
         var out: [String] = []
         var parsed = CraftMarkdown.parse(markdown)
         // The page's own title is the first heading Export writes.
@@ -116,7 +156,7 @@ enum WebPage {
             _ = numbers[i]
             guard let item else {
                 closeAll()
-                out.append(blockHTML(block, picture: picture))
+                out.append(blockHTML(block, picture: picture, rows: rows))
                 continue
             }
             while let last = list.last, last.level > item.level {
@@ -140,16 +180,16 @@ enum WebPage {
 
     private static func tagName(_ tag: String) -> String { String(tag.split(separator: " ").first ?? "ul") }
 
-    private static func blockHTML(_ block: CraftMarkdown.Block, picture: (Media.Picture) -> Picture?) -> String {
+    private static func blockHTML(_ block: CraftMarkdown.Block, picture: (Media.Picture) -> Picture?, rows: Rows = [:]) -> String {
         switch block {
         case .heading(let level, let t):
             let h = min(max(level, 2), 4)
             return "<h\(h)>\(inline(t))</h\(h)>"
-        case .paragraph(let t): return paragraph(t, picture: picture)
+        case .paragraph(let t): return paragraph(t, picture: picture, rows: rows)
         case .quote(let t): return "<blockquote>\(t.components(separatedBy: "\n").map { "<p>\(inline($0))</p>" }.joined())</blockquote>"
         case .callout(_, let t):
             let inner = CraftMarkdown.inside(callout: t)
-            return "<div class=\"callout\">" + blocks(inner, picture: picture) + "</div>"
+            return "<div class=\"callout\">" + blocks(inner, picture: picture, rows: rows) + "</div>"
         case .divider: return "<hr>"
         case .code(let c): return "<pre><code>\(escape(c))</code></pre>"
         default: return ""
@@ -157,12 +197,17 @@ enum WebPage {
     }
 
     /// Callout contents: the same blocks, without a title.
-    private static func blocks(_ inner: [CraftMarkdown.Block], picture: (Media.Picture) -> Picture?) -> String {
-        inner.map { blockHTML($0, picture: picture) }.joined(separator: "\n")
+    private static func blocks(_ inner: [CraftMarkdown.Block], picture: (Media.Picture) -> Picture?, rows: Rows = [:]) -> String {
+        inner.map { blockHTML($0, picture: picture, rows: rows) }.joined(separator: "\n")
     }
 
-    private static func paragraph(_ text: String, picture: (Media.Picture) -> Picture?) -> String {
+    private static func paragraph(_ text: String, picture: (Media.Picture) -> Picture?, rows: Rows = [:]) -> String {
         let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A sub-note's row: a link to its page in this same file.
+        if line.hasPrefix("@@sub:"), line.hasSuffix("@@"), let id = Int(line.dropFirst(6).dropLast(2)), let row = rows[id] {
+            return "<a class=\"row\" href=\"#n\(id)\"><span class=\"thumb\" aria-hidden=\"true\"></span><span class=\"rtext\"><span class=\"rtitle\">\(escape(row.title))</span>"
+                + (row.preview.isEmpty ? "" : "<span class=\"rprev\">\(escape(row.preview))</span>") + "</span></a>"
+        }
         if line.hasPrefix("!["), let close = line.range(of: "](file://"), line.hasSuffix(")") {
             let name = String(line[line.index(line.startIndex, offsetBy: 2)..<close.lowerBound])
                 .replacingOccurrences(of: "\\]", with: "]")

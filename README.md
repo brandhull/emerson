@@ -53,6 +53,10 @@ You can capture unlimited notes, sub-notes, tasks, and daily reflections that ar
 date-based. Everything looks clean and elegant, very similar to Craft, but without
 the excessive block designs.
 
+**Tip for 4K monitors:** turn on Settings > "Wide layout for notes". The default
+reading column leaves wide empty margins on a 4K screen, and wide is a much better
+fit. Raise the text size too; the side panel and calendar grow with it.
+
 Best of all, the same notes are on your iPhone and iPad, so you can view and edit
 them on the go.
 
@@ -97,7 +101,6 @@ replacement for Craft.
 - Reminders (Emerson has due dates and Add to Calendar, but sends no notifications)
 - Blocks: a note is plain markdown, not a tree of movable blocks
 - Endless block formatting: the "card" format, background colors, page headers and so on
-- Wide pages (every note uses the same narrow column)
 - Text coloring and highlighting
 - Public pages (built, but not finished; see "Public links" below)
 - An API for other apps (Claude can reach Emerson through its local MCP server, but there is no web API)

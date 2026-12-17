@@ -1,5 +1,11 @@
 import Foundation
 
+enum ICloudError: LocalizedError {
+    case stillComing
+
+    var errorDescription: String? { "That note is still coming from iCloud. Try again in a moment." }
+}
+
 enum PinError: LocalizedError {
     case full, notHere
 

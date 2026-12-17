@@ -416,13 +416,24 @@ final class NoteStore: ObservableObject {
         }
     }
 
+    /// On iPhone and iPad a note iCloud hasn't sent yet is left out of the
+    /// list, because reading it would wait on the network: it appears when it
+    /// lands. (Reading a note that has no words yet is what made opening wait.)
+    static var skipsUndownloaded = false
+
+    static func notDownloaded(_ path: String) -> Bool {
+        let values = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey])
+        return values?.isUbiquitousItem == true && values?.ubiquitousItemDownloadingStatus == .notDownloaded
+    }
+
     private func list(_ dir: String) -> (files: [String], dirs: [String]) {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []
         var files: [String] = [], dirs: [String] = []
         for name in names where !name.hasPrefix(".") {
             var isDir: ObjCBool = false
             FileManager.default.fileExists(atPath: dir + "/" + name, isDirectory: &isDir)
-            if isDir.boolValue { dirs.append(name) } else if name.hasSuffix(".md") { files.append(name) }
+            if isDir.boolValue { dirs.append(name) }
+            else if name.hasSuffix(".md"), !(Self.skipsUndownloaded && Self.notDownloaded(dir + "/" + name)) { files.append(name) }
         }
         return (files, dirs)
     }
@@ -953,6 +964,8 @@ final class NoteStore: ObservableObject {
         try checkFolder()
         let path = dailyPath(day)
         if FileManager.default.fileExists(atPath: path) { return path }
+        // Not here yet, not missing: iCloud is still sending it.
+        if Library.isComingFromICloud(path) { throw ICloudError.stillComing }
         try FileManager.default.createDirectory(atPath: dailyFolder, withIntermediateDirectories: true)
         try Library.write(Library.blank(titled: day), to: path)
         reload()
@@ -1353,8 +1366,9 @@ final class NoteStore: ObservableObject {
         let minutes = d.object(forKey: Weekly.minutesKey) as? Int ?? Weekly.usualMinutes
         guard let day = Weekly.dueDay(now: now, weekStart: start, minutes: minutes),
               d.string(forKey: "lastAutoWeek") != day else { return }
-        d.set(day, forKey: "lastAutoWeek")
-        _ = weekFromTemplate(today: now)
+        // Marked done only once the note is there, so a note still on its way
+        // from iCloud isn't made a second time, and is looked for again later.
+        if weekFromTemplate(today: now) != nil { d.set(day, forKey: "lastAutoWeek") }
     }
 
     /// This week's document, dated the day weeks start on (Sunday unless
@@ -1368,6 +1382,7 @@ final class NoteStore: ObservableObject {
         let folder = weeklyFolder.isEmpty ? root : root + "/" + weeklyFolder
         let target = folder + "/" + title + ".md"
         if FileManager.default.fileExists(atPath: target) { return target }
+        if Library.isComingFromICloud(target) { return nil }
         guard let path = try? Library.copy(template: root + "/" + weeklyTemplate + ".md", titled: title, in: folder)
         else { return nil }
         reload()
