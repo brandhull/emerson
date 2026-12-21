@@ -23,6 +23,16 @@ enum Captures {
         var notes: [Place]
     }
 
+    /// Some apps offer the highlighted words as the title too. A title that
+    /// only repeats how the text starts is dropped, so it isn't written twice.
+    static func ownTitle(_ title: String?, text: String?) -> String? {
+        guard var name = title?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
+        if name.hasSuffix("…") { name = String(name.dropLast()).trimmingCharacters(in: .whitespaces) }
+        let words = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let flat = { (s: String) in s.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+        return flat(words).hasPrefix(flat(name)) ? nil : title
+    }
+
     static var indexFile: URL? {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)?
             .appendingPathComponent("destinations.json")

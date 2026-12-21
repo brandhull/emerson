@@ -1021,7 +1021,9 @@ final class DecoratedLayoutManager: NSLayoutManager {
 
 /// The row above the keyboard: the editing buttons, or while "/" is being
 /// typed, the things it offers.
-private final class KeyboardBar: UIInputView {
+/// A plain view on purpose: making a `UIInputView` here corrupted memory and
+/// crashed the app on iOS 27.3 when a note was opened to edit.
+private final class KeyboardBar: UIView {
     private weak var controller: EditorController?
     private let row = UIStackView()
     private let choices = UIScrollView()
@@ -1030,8 +1032,9 @@ private final class KeyboardBar: UIInputView {
 
     init(controller: EditorController) {
         self.controller = controller
-        super.init(frame: CGRect(x: 0, y: 0, width: 320, height: 48), inputViewStyle: .keyboard)
-        autoresizingMask = .flexibleWidth
+        super.init(frame: CGRect(x: 0, y: 0, width: 320, height: 48))
+        // Takes its height from intrinsicContentSize, which grows with "/".
+        autoresizingMask = [.flexibleWidth, .flexibleHeight]
         // Solid, so nothing behind shows between the buttons.
         backgroundColor = controller.palette.ui(\.background)
         let style = UIMenu(children: [
@@ -1075,9 +1078,6 @@ private final class KeyboardBar: UIInputView {
         ])
 
         // The "/" choices, one to a row like the Mac's menu, over the buttons.
-        allowsSelfSizing = true
-        translatesAutoresizingMaskIntoConstraints = false
-        tall.isActive = true
         choices.isHidden = true
         choices.showsVerticalScrollIndicator = false
         choices.translatesAutoresizingMaskIntoConstraints = false
@@ -1102,7 +1102,9 @@ private final class KeyboardBar: UIInputView {
     private static let rowHeight: CGFloat = 46
 
     /// Tall enough for the buttons, or for the rows being offered.
-    private lazy var tall = heightAnchor.constraint(equalToConstant: 48)
+    private var height: CGFloat = 48
+
+    override var intrinsicContentSize: CGSize { CGSize(width: UIView.noIntrinsicMetric, height: height) }
 
     /// Shows these in place of the buttons; with none, the buttons come back.
     func offer(_ new: [Offered]) {
@@ -1110,7 +1112,8 @@ private final class KeyboardBar: UIInputView {
         choices.isHidden = new.isEmpty
         guard new != showing else { return }
         showing = new
-        tall.constant = new.isEmpty ? 48 : CGFloat(min(new.count, 5)) * Self.rowHeight + 8
+        height = new.isEmpty ? 48 : CGFloat(min(new.count, 5)) * Self.rowHeight + 8
+        invalidateIntrinsicContentSize()
         setNeedsLayout()
         superview?.layoutIfNeeded()
         offered.arrangedSubviews.forEach { $0.removeFromSuperview() }

@@ -111,10 +111,16 @@ struct Root: View {
         nav.sheet = .recordNow
     }
 
+    @MainActor private static var filing = false
+
     /// Files what other apps' share sheets left: as notes in the Inbox, or
     /// where each one was sent. Also tells the share sheet what it may offer.
     private func fileCaptures() {
         Task { @MainActor in
+            // Opening asks twice at once; two passes would file a capture twice.
+            guard !Self.filing else { return }
+            Self.filing = true
+            defer { Self.filing = false }
             guard let store = try? await Quick.store() else { return }
             Quick.publishDestinations(store)
             Task { await VoiceUploads.run(store: store) }

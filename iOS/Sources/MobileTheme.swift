@@ -35,6 +35,19 @@ struct Theme: Identifiable, Hashable {
         Theme(name: "Classic",
               dark: ThemeColors(background: 0x272727, panel: 0x222222, text: 0xF4F4F4, secondary: 0x9A9A9A, link: 0x8EB6F7, accent: 0x4479FB, divider: 0x606060),
               light: ThemeColors(background: 0xFFFFFF, panel: 0xF5F5F5, text: 0x1D1D1F, secondary: 0x75757A, link: 0x2563C9, accent: 0x3D72F5, divider: 0xD2D2D2)),
+        // Added 2026-12: four palettes with more color than the first four.
+        Theme(name: "Fjord",
+              dark: ThemeColors(background: 0x2E3440, panel: 0x3B4252, text: 0xE5E9F0, secondary: 0x9AA5BD, link: 0x88C0D0, accent: 0x88C0D0, divider: 0x4C566A),
+              light: ThemeColors(background: 0xECEFF4, panel: 0xE5E9F0, text: 0x2E3440, secondary: 0x5A667C, link: 0x3C688C, accent: 0x5E81AC, divider: 0xD0D6E2)),
+        Theme(name: "Ember",
+              dark: ThemeColors(background: 0x282828, panel: 0x32302F, text: 0xEBDBB2, secondary: 0xA89984, link: 0x83A598, accent: 0xFE8019, divider: 0x504945),
+              light: ThemeColors(background: 0xFBF1C7, panel: 0xF2E5BC, text: 0x3C3836, secondary: 0x6F6256, link: 0x076678, accent: 0xD65D0E, divider: 0xD5C4A1)),
+        Theme(name: "Forest",
+              dark: ThemeColors(background: 0x2D353B, panel: 0x343F44, text: 0xD3C6AA, secondary: 0x9DA9A0, link: 0x7FBBB3, accent: 0xA7C080, divider: 0x475258),
+              light: ThemeColors(background: 0xFDF6E3, panel: 0xF4F0D9, text: 0x4A555B, secondary: 0x5E6E66, link: 0x2D7A74, accent: 0x6F8F00, divider: 0xE0DCC7)),
+        Theme(name: "Dusk",
+              dark: ThemeColors(background: 0x191724, panel: 0x1F1D2E, text: 0xE0DEF4, secondary: 0x908CAA, link: 0xC4A7E7, accent: 0xEBBCBA, divider: 0x353250),
+              light: ThemeColors(background: 0xFAF4ED, panel: 0xFFFAF3, text: 0x575279, secondary: 0x6E6A86, link: 0x7B5EA0, accent: 0xC9686A, divider: 0xDFD6D0)),
     ]
 }
 

@@ -64,13 +64,14 @@ extension Quick {
     static func file(_ item: Captures.Item, pictures: [Data]) async throws {
         let link = item.url.flatMap(URL.init(string:))
         let kind = item.destination ?? "inbox"
+        let title = Captures.ownTitle(item.title, text: item.text)
         if kind == "today" || kind.hasPrefix("note:") {
             let store = try await store()
             let path: String
             if kind == "today" { path = try store.makeDailyNote(Day.today) }
             else if let page = store.page(withID: String(kind.dropFirst(5))) { path = page.path }
-            else { _ = try await addNote(title: item.title, text: item.text, link: link, pictures: pictures, folder: nil); return }
-            var lines = [item.title, item.text].compactMap { $0 }.filter { !$0.isEmpty }
+            else { _ = try await addNote(title: title, text: item.text, link: link, pictures: pictures, folder: nil); return }
+            var lines = [title, item.text].compactMap { $0 }.filter { !$0.isEmpty }
             if let link { lines.append("[\(link.absoluteString)](\(link.absoluteString))") }
             if !lines.isEmpty { try store.append(lines, to: path) }
             for (i, data) in pictures.enumerated() {
@@ -80,7 +81,7 @@ extension Quick {
             return
         }
         let folder = kind.hasPrefix("folder:") ? String(kind.dropFirst(7)) : nil
-        _ = try await addNote(title: item.title, text: item.text, link: link, pictures: pictures, folder: folder)
+        _ = try await addNote(title: title, text: item.text, link: link, pictures: pictures, folder: folder)
     }
 
     /// Writes the folders and recent notes the share sheet can offer.

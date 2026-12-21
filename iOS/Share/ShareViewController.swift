@@ -48,7 +48,7 @@ final class ShareViewController: UIViewController {
             return
         }
         label.removeFromSuperview()
-        let sheet = ShareSheet(title: title ?? "", summary: words.isEmpty ? (url?.host() ?? "\(pictures.count) picture(s)") : String(words.prefix(160)),
+        let sheet = ShareSheet(title: Captures.ownTitle(title, text: words) ?? "", summary: words.isEmpty ? (url?.host() ?? "\(pictures.count) picture(s)") : String(words.prefix(160)),
                                index: Captures.index()) { [weak self] chosen, name in
             guard let self else { return }
             if let chosen {

@@ -1543,6 +1543,16 @@ do {
     o = SettingsSync.merge(file: ["weekStart": e(2, 20)], local: ["weekStart": 2, "theme": "Graphite"], known: ["weekStart": 2, "theme": "Graphite"], stamps: ["weekStart": 20], now: 30)
     expect(o.apply.isEmpty && o.push["weekStart"] == nil, "agreement quiet")
 }
+do {
+    let words = "A long highlighted passage\nwith a second line"
+    expect(Captures.ownTitle("A long highlighted passage", text: words) == nil, "a title repeating the text is dropped")
+    expect(Captures.ownTitle(words.replacingOccurrences(of: "\n", with: " "), text: words) == nil, "also when it lost the line breaks")
+    expect(Captures.ownTitle("A long highl…", text: words) == nil, "also when it was cut short")
+    expect(Captures.ownTitle("Article name", text: words) == "Article name", "a real title is kept")
+    expect(Captures.ownTitle("Article name", text: nil) == "Article name", "a link keeps its title")
+    expect(Captures.ownTitle("  ", text: words) == nil, "a blank title is nothing")
+}
+
 print("\(checks) checks, \(failures) failures")
 exit(failures == 0 ? 0 : 1)
 

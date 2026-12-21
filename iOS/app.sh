@@ -11,8 +11,8 @@ ID=com.brandonhull.emerson
 case "$1" in
   device)
     xcodebuild -project Emerson.xcodeproj -scheme Emerson -destination "platform=iOS,id=$2" \
-      -derivedDataPath build.noindex/derived -allowProvisioningUpdates -quiet build
-    APP=build.noindex/derived/Build/Products/Debug-iphoneos/Emerson.app
+      -configuration Release -derivedDataPath build.noindex/derived -allowProvisioningUpdates -quiet build
+    APP=build.noindex/derived/Build/Products/Release-iphoneos/Emerson.app
     xcrun devicectl device install app --device "$2" "$APP"
     xcrun devicectl device process launch --device "$2" "$ID" || true
     ;;
