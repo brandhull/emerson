@@ -60,6 +60,7 @@ final class VoiceFlow: ObservableObject {
 
     func process(_ audio: URL, duration: TimeInterval, send: Bool, show: String) async {
         let when = Date().addingTimeInterval(-duration)
+        var written: String?
         do {
             guard await VoiceTranscriber.requestAuthorization() else { throw VoiceError.permissionDenied }
             let transcript = try await VoiceTranscriber.transcribe(audio) { [weak self] in self?.stage = .working($0) }
@@ -82,6 +83,7 @@ final class VoiceFlow: ObservableObject {
             let folder = store.root + "/" + VoiceSettings.folder
             let body = VoiceNote.body(recordedAt: when, duration: duration, summary: summary, transcript: transcript, actionItems: items)
             let path = try store.addNote(title, in: folder, text: body)
+            written = path
             let name = store.pages[path]?.title ?? title
 
             if send {
@@ -100,10 +102,22 @@ final class VoiceFlow: ObservableObject {
                 stage = .done(path: path, title: name, sent: false)
             }
         } catch {
-            // A recording that could not become words is kept out of the way only when
-            // it is going to Transistor anyway; otherwise nothing is left behind.
+            stage = .failed(error.localizedDescription + " " + keep(audio, when: when, on: written))
+        }
+    }
+
+    /// A recording is never thrown away because something went wrong: it goes
+    /// on its note (or one made for it), and failing that stays where it is.
+    private func keep(_ audio: URL, when: Date, on note: String?) -> String {
+        do {
+            let path = try note ?? store.addNote(VoiceNote.defaultTitle(when),
+                                                 in: store.root + "/" + VoiceSettings.folder, text: "")
+            let row = try Attachments.keep(Data(contentsOf: audio), named: "Recording \(Day.today).m4a", for: path)
+            try store.appendText(row, to: path, separator: false)
             try? FileManager.default.removeItem(at: audio)
-            stage = .failed(error.localizedDescription)
+            return "Your recording is in the note “\(store.pages[path]?.title ?? "")”."
+        } catch {
+            return "The recording is still kept on this device."
         }
     }
 
@@ -129,16 +143,22 @@ enum VoiceUploads {
         guard !key.isEmpty else { return queue.load().count }
         let api = TransistorAPI(apiKey: key)
 
-        for item in queue.load() {
+        for var item in queue.load() {
             do {
                 let file = queue.audioURL(item.audio)
                 guard FileManager.default.fileExists(atPath: file.path) else { remove(item.id, queue); continue }
-                let upload = try await api.authorizeUpload(fileName: item.audio)
-                try await api.uploadAudio(fileURL: file, to: upload)
-                let episode = try await api.createEpisode(showID: item.showID, title: item.title, summary: item.summary,
-                                                          description: item.summary, audioURL: upload.audioURL)
-                if item.publish { try await api.setStatus(episodeID: episode.id, "published") }
-                if let link = episode.shareURL, let id = item.noteID, let path = store.page(withID: id)?.path {
+                if item.episodeID == nil {
+                    let upload = try await api.authorizeUpload(fileName: item.audio)
+                    try await api.uploadAudio(fileURL: file, to: upload)
+                    let episode = try await api.createEpisode(showID: item.showID, title: item.title, summary: item.summary,
+                                                              description: item.summary, audioURL: upload.audioURL)
+                    item.episodeID = episode.id
+                    item.link = episode.shareURL
+                    // Noted at once: if publishing fails, the retry must not make another.
+                    try queue.save(queue.load().map { $0.id == item.id ? item : $0 })
+                }
+                if item.publish, let id = item.episodeID { try await api.setStatus(episodeID: id, "published") }
+                if let link = item.link, let id = item.noteID, let path = store.page(withID: id)?.path {
                     _ = try? store.appendText(VoiceNote.listenLine(link), to: path, separator: false)
                 }
                 try? FileManager.default.removeItem(at: file)

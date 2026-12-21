@@ -246,6 +246,7 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSLa
         if Self.trimmed(source) != Self.trimmed(saved), Self.trimmed(textView.string) == Self.trimmed(saved) {
             let at = textView.selectedRange().location
             saved = source
+            began = source      // Cancel must not undo what came from elsewhere.
             textView.string = padded(source)
             forgetUndo()
             textView.setSelectedRange(NSRange(location: min(at, (source as NSString).length), length: 0))

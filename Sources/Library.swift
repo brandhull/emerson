@@ -1,7 +1,7 @@
 import Foundation
 
 enum LibraryError: LocalizedError {
-    case emptyName, noteHasName, folderExists, reservedName, fixedFolder, dayTaken, missing, insideTemplate, keptFolder
+    case emptyName, noteHasName, folderExists, reservedName, fixedFolder, dayTaken, missing, insideTemplate, keptFolder, privateTemplate
 
     var errorDescription: String? {
         switch self {
@@ -11,6 +11,7 @@ enum LibraryError: LocalizedError {
         case .reservedName: "Emerson uses that name itself. Pick another."
         case .fixedFolder: "Emerson needs this folder, so it can't be renamed or deleted."
         case .dayTaken: "That day has a newer note. Move or delete it first."
+        case .privateTemplate: "A private note can't be used as a template. Remove its lock first."
         case .missing: "It is no longer in Recently Deleted."
         case .insideTemplate: "A note can't be made inside its own template."
         case .keptFolder: "Emerson keeps Daily, Templates and Recently Deleted for itself. Pick another folder."
@@ -48,6 +49,13 @@ enum Library {
         (files.enumerator(atPath: root)?.allObjects as? [String] ?? [])
             .filter { $0.hasSuffix(".md") && !$0.hasPrefix(binName + "/") }
             .map { root + "/" + $0 }
+    }
+
+    /// A file's words, for mending its links. Nil for one that isn't text,
+    /// which has none and mustn't stop a rename. One that can't be read at all
+    /// still throws: its links might be left behind.
+    static func linkable(_ path: String) throws -> String? {
+        String(data: try Data(contentsOf: URL(fileURLWithPath: path)), encoding: .utf8)
     }
 
     /// Each folder's number of notes below it, for every note path given.
@@ -190,7 +198,10 @@ enum Library {
         let old = try? files.attributesOfItem(atPath: path)
         // A locked note's words are encrypted whenever they are written.
         var text = text
-        if Vault.isLocked(text), !Vault.isSealed(text) { text = try Vault.sealing(text) }
+        if Vault.isLocked(text) {
+            if !Vault.isSealed(text) { text = try Vault.sealing(text) }
+            else if !Vault.isWhole(text) { throw VaultError.locked }
+        }
         // Through a file coordinator, so iCloud and other devices are told of the
         // change properly and never see a half-written note.
         var failure: Error?
@@ -248,7 +259,10 @@ enum Library {
             let name = free((base as NSString).lastPathComponent + " (my edit)", in: dir)
             let title = (self.title(of: text) ?? (base as NSString).lastPathComponent) + " (my edit)"
             let copy = "\(dir)/\(name).md"
-            try write(blank(titled: title) + trim(body) + "\n", to: copy)
+            var mine = blank(titled: title) + trim(body) + "\n"
+            // A private note's words stay private in the copy.
+            if Vault.isLocked(text) { mine = try Vault.privately(mine, like: text) }
+            try write(mine, to: copy)
             return .conflict(copy: copy)
         }
         try write(head + trim(body) + "\n", to: path)
@@ -290,6 +304,12 @@ enum Library {
         let title = wanted.isEmpty ? old : wanted
         // A note can't be made inside the template it is made from.
         guard !(folder + "/").hasPrefix(base + "/") else { throw LibraryError.insideTemplate }
+        // A copy of a private note couldn't be opened, so none is made.
+        let below = (files.enumerator(atPath: base)?.allObjects as? [String] ?? []).filter { $0.hasSuffix(".md") }
+        for note in [template] + below.map({ base + "/" + $0 })
+        where (try? String(contentsOfFile: note, encoding: .utf8)).map(Vault.isLocked) == true {
+            throw LibraryError.privateTemplate
+        }
         try Coordinated.makeDirectory(folder, intermediate: true)
         let new = "\(folder)/\(free(fileName(title), in: folder))"
         let move = Relocation(from: base, to: new)
@@ -334,7 +354,7 @@ enum Library {
 
         var rewritten: [(path: String, before: String, after: String)] = []
         for file in noteFiles(root) {
-            let before = try String(contentsOfFile: file, encoding: .utf8)
+            guard let before = try linkable(file) else { continue }
             var after = relabeling(before, in: PageMover.parent(file), page: path, from: oldTitle, to: title)
             after = PageMover.relinking(after, from: PageMover.parent(file), to: PageMover.parent(move.map(file)), move)
             if file == path { after = setting(title: title, in: after) }
@@ -370,7 +390,7 @@ enum Library {
     private static func relocateFolder(_ move: Relocation, root: String) throws -> MoveRecord {
         var rewritten: [(path: String, before: String, after: String)] = []
         for file in noteFiles(root) {
-            let before = try String(contentsOfFile: file, encoding: .utf8)
+            guard let before = try linkable(file) else { continue }
             let after = PageMover.relinking(before, from: PageMover.parent(file), to: PageMover.parent(move.map(file)), move)
             if after != before { rewritten.append((move.map(file), before, after)) }
         }
@@ -484,7 +504,7 @@ enum Library {
         var places: [String: String]?     // every note by its ID, read only if needed
         let escaped = { (s: String) in s.replacingOccurrences(of: "[", with: "\\[").replacingOccurrences(of: "]", with: "\\]") }
         for file in restored {
-            let before = try String(contentsOfFile: file, encoding: .utf8)
+            guard let before = try linkable(file) else { continue }
             let folder = PageMover.parent(file)
             let after = NSMutableString(string: before)
             for link in links(in: before, from: folder).reversed() {
@@ -537,7 +557,7 @@ enum Library {
             let above = PageMover.parent(original)
             for case let file as String in files.enumerator(atPath: holder)?.allObjects ?? [] where file.hasSuffix(".md") {
                 let path = holder + "/" + file, was = above + "/" + file
-                let before = try String(contentsOfFile: path, encoding: .utf8)
+                guard let before = try linkable(path) else { continue }
                 let after = PageMover.relinking(before, from: PageMover.parent(was),
                                                 to: PageMover.parent(move.map(was)), move)
                 if after != before { try write(after, to: path) }
@@ -663,7 +683,7 @@ enum Library {
                 let old = move.reversed.map(file)
                 // Links elsewhere now mean whatever holds the old place.
                 if taken, old == file { continue }
-                let before = try String(contentsOfFile: file, encoding: .utf8)
+                guard let before = try linkable(file) else { continue }
                 let after = PageMover.relinking(before, from: PageMover.parent(old), to: PageMover.parent(file), move)
                 if after != before { try write(after, to: file) }
             }
@@ -675,10 +695,11 @@ enum Library {
         }
         if let above {
             let path = move.to + ".md"
-            let text = try String(contentsOfFile: above, encoding: .utf8)
+            let text = try Vault.text(above)
             let listed = text.components(separatedBy: "\n").compactMap(PageMover.cardTarget)
                 .contains { PageMover.normalized(PageMover.parent(above) + "/" + $0) == path }
-            if !listed {
+            // A closed private note can't take a row; the note still goes back.
+            if !listed, !Vault.isSealed(text) {
                 let folder = (dir as NSString).lastPathComponent
                 let label = entry.title.replacingOccurrences(of: "[", with: "\\[").replacingOccurrences(of: "]", with: "\\]")
                 let card = "[\(label)](\(PageMover.encoded(folder))/\(PageMover.encoded(newName)).md)"

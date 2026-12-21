@@ -300,6 +300,8 @@ struct PendingUpload: Codable, Identifiable, Equatable {
     var publish: Bool
     var noteID: String?          // the note the "Listen" line goes into once there is a link
     var error: String?
+    var episodeID: String? = nil   // set once the episode is made, so it is made only once
+    var link: String? = nil
 }
 
 /// The queue on disk: `Application Support/<app>/Voice/queue.json`, with the

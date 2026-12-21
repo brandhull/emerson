@@ -51,9 +51,20 @@ enum Conflicts {
     }
 
     /// The other version as a note in its own right, named for where it's from.
-    static func separate(_ other: String, from where_: String, fallback: String) -> String {
-        let title = (Library.title(of: other) ?? fallback) + " (\(where_))"
-        return Library.setting(title: title, in: Library.asNew(other))
+    static func separate(_ other: String, from where_: String, fallback: String) throws -> String {
+        // A private note's words are tied to its ID. A new ID means opening
+        // them now, to be encrypted again when written.
+        var source = other
+        if Vault.isSealed(other) {
+            guard let plain = Vault.opening(other) else { throw VaultError.locked }
+            source = plain
+        }
+        let title = (Library.title(of: source) ?? fallback) + " (\(where_))"
+        let new = Library.setting(title: title, in: Library.asNew(source))
+        if let old = Vault.noteID(of: other), let id = Vault.noteID(of: new), Vault.isLocked(other) {
+            Vault.shareKey(from: old, to: id)
+        }
+        return new
     }
 
     /// Does what was chosen with the note and the other version's words. A
@@ -69,7 +80,7 @@ enum Conflicts {
         case .takeOther:
             try Library.write(taking(other, into: note), to: conflict.path)
         case .keepBoth:
-            let new = separate(other, from: where_, fallback: name)
+            let new = try separate(other, from: where_, fallback: name)
             if case .copy(let file) = conflict.other { return try Library.write(new, to: file) }
             let folder = PageMover.parent(conflict.path)
             let free = Library.free(Library.fileName("\(name) (\(where_))"), in: folder)

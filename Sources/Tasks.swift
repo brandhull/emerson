@@ -250,19 +250,38 @@ enum TaskLines {
     /// with its sub-tasks as one.
     static func completedCount(_ lines: [String]) -> Int {
         guard let section = completedSection(lines, code: codeLines(lines)) else { return 0 }
-        let tasks = section.dropFirst().filter { checkbox(lines[$0]) != nil }
+        let tasks = section.dropFirst().filter { isTicked(lines[$0]) }
         guard let shallowest = tasks.map({ indent(lines[$0]) }).min() else { return 0 }
         return tasks.filter { indent(lines[$0]) == shallowest }.count
     }
 
-    /// Takes the whole Completed section off the page, heading and all, and
-    /// returns what was in it (without its blank lines): the finished tasks,
-    /// each ending with the heading it came from.
+    private static func isTicked(_ line: String) -> Bool {
+        checkbox(line).map { line[line.index($0.upperBound, offsetBy: -2)] != " " } ?? false
+    }
+
+    /// Takes the finished tasks, with what is under each, out of the Completed
+    /// section, and returns them (without blank lines), each ending with the
+    /// heading it came from. Other writing there stays; the heading goes only
+    /// if nothing is left under it.
     static func removeCompleted(_ lines: inout [String]) -> [String] {
-        guard let section = completedSection(lines, code: codeLines(lines)) else { return [] }
-        let removed = lines[(section.lowerBound + 1)..<section.upperBound].filter { !isBlank($0) }
-        remove(section, from: &lines)
-        return Array(removed)
+        let code = codeLines(lines)
+        guard let section = completedSection(lines, code: code) else { return [] }
+        var removed: [String] = [], taken: [Range<Int>] = []
+        var i = section.lowerBound + 1
+        while i < section.upperBound {
+            guard !code.contains(i), isTicked(lines[i]) else { i += 1; continue }
+            let end = min(block(lines, at: i).upperBound, section.upperBound)
+            removed += lines[i..<end].filter { !isBlank($0) }
+            taken.append(i..<end)
+            i = end
+        }
+        guard !taken.isEmpty else { return [] }
+        for range in taken.reversed() { remove(range, from: &lines) }
+        if let left = completedSection(lines, code: codeLines(lines)),
+           left.dropFirst().allSatisfy({ isBlank(lines[$0]) }) {
+            remove(left, from: &lines)
+        }
+        return removed
     }
 
     // MARK: Archived tasks

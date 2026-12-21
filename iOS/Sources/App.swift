@@ -124,16 +124,17 @@ struct Root: View {
             guard let store = try? await Quick.store() else { return }
             Quick.publishDestinations(store)
             Task { await VoiceUploads.run(store: store) }
-            var made = 0
+            var made = 0, failed = 0
             for (dir, item) in Captures.waiting() {
                 let pictures = item.pictures.compactMap { try? Data(contentsOf: dir.appendingPathComponent($0)) }
                 do {
                     try await Quick.file(item, pictures: pictures)
                     try? FileManager.default.removeItem(at: dir)
                     made += 1
-                } catch { break }
+                } catch { failed += 1 }      // kept for next time; the rest still go
             }
-            if made > 0 { nav.say(made == 1 ? "Added to Emerson" : "Added \(made) captures to Emerson") }
+            if failed > 0 { nav.say(failed == 1 ? "A share couldn't be added yet" : "\(failed) shares couldn't be added yet") }
+            else if made > 0 { nav.say(made == 1 ? "Added to Emerson" : "Added \(made) captures to Emerson") }
             Quick.publishDestinations(store)
         }
     }

@@ -49,12 +49,36 @@ enum Quick {
         let path = try store.addNote(name, in: target)
         var lines = body
         if let link { lines.append("[\(link.absoluteString)](\(link.absoluteString))") }
-        if !lines.isEmpty { try store.append(lines, to: path) }
-        for (i, data) in pictures.enumerated() {
-            let kept = try Attachments.keep(data, named: "Picture \(Day.today) \(i + 1).jpg", for: path)
-            try store.append(["![Picture](\(kept))"], to: path)
+        do {
+            try add(lines, pictures: pictures, to: path, in: store)
+        } catch {
+            // No half-made note is left behind: whoever asked tries again.
+            try? Coordinated.remove(path)
+            try? Coordinated.remove(String(path.dropLast(3)))
+            store.reload()
+            throw error
         }
         return path
+    }
+
+    /// Adds words and pictures to a note in one write, so it gets all or none.
+    @MainActor
+    private static func add(_ words: [String], pictures: [Data], to path: String, in store: NoteStore) throws {
+        var lines = words, copied: [String] = []
+        let own = String(path.dropLast(3)) + "/" + Attachments.folderName
+        let list = { Set((try? FileManager.default.contentsOfDirectory(atPath: own)) ?? []) }
+        let had = list()
+        do {
+            for (i, data) in pictures.enumerated() {
+                let kept = try Attachments.keep(data, named: "Picture \(Day.today) \(i + 1).jpg", for: path)
+                lines += (lines.isEmpty ? [] : [""]) + ["![Picture](\(kept))"]
+            }
+            if !lines.isEmpty { try store.append(lines, to: path) }
+        } catch {
+            copied = list().subtracting(had).map { own + "/" + $0 }
+            copied.forEach { try? FileManager.default.removeItem(atPath: $0) }
+            throw error
+        }
     }
 }
 
@@ -71,13 +95,14 @@ extension Quick {
             if kind == "today" { path = try store.makeDailyNote(Day.today) }
             else if let page = store.page(withID: String(kind.dropFirst(5))) { path = page.path }
             else { _ = try await addNote(title: title, text: item.text, link: link, pictures: pictures, folder: nil); return }
+            // A closed private note takes nothing, so it goes to the Inbox.
+            if let text = Change.read(path), Vault.isSealed(text) {
+                _ = try await addNote(title: title, text: item.text, link: link, pictures: pictures, folder: nil)
+                return
+            }
             var lines = [title, item.text].compactMap { $0 }.filter { !$0.isEmpty }
             if let link { lines.append("[\(link.absoluteString)](\(link.absoluteString))") }
-            if !lines.isEmpty { try store.append(lines, to: path) }
-            for (i, data) in pictures.enumerated() {
-                let kept = try Attachments.keep(data, named: "Picture \(Day.today) \(i + 1).jpg", for: path)
-                try store.append(["![Picture](\(kept))"], to: path)
-            }
+            try add(lines, pictures: pictures, to: path, in: store)
             return
         }
         let folder = kind.hasPrefix("folder:") ? String(kind.dropFirst(7)) : nil

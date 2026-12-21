@@ -239,6 +239,7 @@ let tools: [Tool] = [
              let text = try need(args, "text")
              let due = try string(args, "due").map { try day($0) }
              let path = try string(args, "path").map { try openNote($0).path } ?? ensureDaily(due ?? Day.today)
+             if parse(path)?.locked == true { throw Refused(words: "That day's note is private. It stays locked to Claude.") }
              var lines = try readLines(path)
              TaskLines.add(&lines, text: text, due: due)
              try Library.write(lines.joined(separator: "\n"), to: path)

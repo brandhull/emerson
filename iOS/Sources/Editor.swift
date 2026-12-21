@@ -70,6 +70,7 @@ private struct EditorText: UIViewRepresentable {
         controller.say = say
         controller.attachHandler = attach
         controller.renameHandler = rename
+        controller.follow()
         let look = "\(theme) \(typeSize) \(Typo.step.points)"
         if controller.look != look {
             controller.look = look
@@ -125,7 +126,8 @@ final class EditorController: NSObject, UITextViewDelegate, @preconcurrency NSLa
     private var hidden = IndexSet()
     private var was: String
     /// The note as it was when editing started, for Cancel.
-    private let began: String
+    private var began: String
+    private let wasPrivate: Bool
     private var title: String
     private var trail: String?
     private let typeAtOnce: Bool
@@ -140,6 +142,7 @@ final class EditorController: NSObject, UITextViewDelegate, @preconcurrency NSLa
         self.say = say
         was = page.body
         began = page.body
+        wasPrivate = page.locked
         title = Day.shownTitle(page.title)
         trail = store.trail(of: page)
         self.typeAtOnce = typeAtOnce
@@ -152,13 +155,7 @@ final class EditorController: NSObject, UITextViewDelegate, @preconcurrency NSLa
         layout.controller = self
         layout.delegate = self
         view.delegate = self
-        // A note ending in a row for a sub-note or picture gets a fresh line to
-        // type on. Saving trims it again, so the file doesn't change.
-        var shown = was
-        switch Markup.lines(was, page: path).last?.kind {
-        case .card, .picture, .divider: shown += "\n\n"
-        default: break
-        }
+        let shown = padded(was)
         view.text = shown
         view.title.numberOfLines = 0
         view.title.isUserInteractionEnabled = true
@@ -200,18 +197,69 @@ final class EditorController: NSObject, UITextViewDelegate, @preconcurrency NSLa
         save()
     }
 
+    /// A note ending in a row for a sub-note or picture gets a fresh line to
+    /// type on. Saving trims it again, so the file doesn't change.
+    private func padded(_ text: String) -> String {
+        switch Markup.lines(text, page: path).last?.kind {
+        case .card, .picture, .divider: text + "\n\n"
+        default: text
+        }
+    }
+
+    private static func trimmed(_ text: String) -> String { text.trimmingCharacters(in: .newlines) }
+
+    /// Takes a change made elsewhere, unless there are words not yet saved.
+    func follow() {
+        // Asked of the store, so an out-of-date copy of the page is never shown.
+        guard let view, view.markedTextRange == nil, let page = store.pages[path],
+              !page.unreadable, !page.locked || page.open,
+              Self.trimmed(page.body) != Self.trimmed(was),
+              Self.trimmed(view.text) == Self.trimmed(was) else { return }
+        show(page.body)
+    }
+
+    /// Puts what the file says on screen. Cancel goes back to this, not to
+    /// words the change replaced.
+    private func show(_ source: String) {
+        guard let view else { return }
+        let at = view.selectedRange.location
+        was = source
+        began = source
+        view.text = padded(source)
+        view.undoManager?.removeAllActions()
+        view.selectedRange = NSRange(location: min(at, (view.text as NSString).length), length: 0)
+        restyle()
+    }
+
     func save() {
-        guard let view, let text = view.text, text != was, store.pages[path] != nil else { return }
+        guard let view, let text = view.text, Self.trimmed(text) != Self.trimmed(was) else { return }
         let before = was
         was = text
+        guard store.pages[path] != nil else { return keepAside(text, "This note was moved or deleted elsewhere.") }
         do {
-            if case .conflict = try store.save(text, to: path, was: before) {
+            switch try store.save(text, to: path, was: before) {
+            case .conflict:
                 say("This note changed elsewhere. Your version was saved beside it.")
+                // Carry on from what the note says now, or every pause would make another copy.
+                if let disk = store.pages[path]?.body { show(disk) }
+            case .gone: keepAside(text, "This note was moved or deleted elsewhere.")
+            case .written, .unchanged: break
             }
         } catch {
             was = before
             say(error.localizedDescription)
         }
+    }
+
+    /// Words that can't go into their note become a note in the Inbox. A
+    /// private note's words are kept only on this device.
+    private func keepAside(_ words: String, _ why: String) {
+        if !wasPrivate, (try? store.addNote(title + " (my edit)", in: store.inbox, text: words)) != nil {
+            return say(why + " Your words are in the Inbox.")
+        }
+        let folder = URL.applicationSupportDirectory.appendingPathComponent("Unsaved").path
+        let kept = (try? Backups.rescue(words, from: path, in: folder)) != nil
+        say(why + (kept ? " A copy of your words is kept on this device." : ""))
     }
 
     // MARK: Typing

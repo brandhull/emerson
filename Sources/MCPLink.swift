@@ -133,6 +133,11 @@ enum MCPLink {
             while true {
                 let client = accept(fd, nil, nil)
                 if client < 0 { continue }
+                // Claude may give up waiting before the person answers. Writing to
+                // it then must fail quietly, not end the app. Set now, while it is
+                // still connected.
+                var quiet: Int32 = 1
+                setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &quiet, socklen_t(MemoryLayout<Int32>.size))
                 DispatchQueue.global().async {
                     guard let asked = line(from: client), let request = try? JSONDecoder().decode(Request.self, from: asked) else {
                         close(client)

@@ -31,7 +31,7 @@ struct MoveRecord {
 }
 
 enum MoveError: LocalizedError {
-    case intoItself, alreadyThere, changedSince, dayTaken
+    case intoItself, alreadyThere, changedSince, dayTaken, privateParent
 
     var errorDescription: String? {
         switch self {
@@ -39,6 +39,7 @@ enum MoveError: LocalizedError {
         case .alreadyThere: "It's already there."
         case .changedSince: "Notes changed after the move, so it can't be undone."
         case .dayTaken: "That day already has a note."
+        case .privateParent: "A note can't be moved under a private note."
         }
     }
 }
@@ -66,6 +67,11 @@ enum PageMover {
 
     static func move(_ path: String, title: String, to destination: Destination, root: String) throws -> MoveRecord {
         try check(path, to: destination)
+        // Its row can't be written there, so say so before anything moves.
+        if case .page(let new) = destination,
+           (try? String(contentsOfFile: new, encoding: .utf8)).map(Vault.isLocked) == true {
+            throw MoveError.privateParent
+        }
         let base = String(path.dropLast(3))
         let name = (base as NSString).lastPathComponent
         let target = directory(for: destination)
@@ -80,7 +86,7 @@ enum PageMover {
         // Work out every file's new text before touching anything.
         var rewritten: [(path: String, before: String, after: String)] = []
         for old in Library.noteFiles(root) {
-            let before = try String(contentsOfFile: old, encoding: .utf8)
+            guard let before = try Library.linkable(old) else { continue }
             var after = before
             if old == oldFolder + ".md" { after = removingCard(for: path, from: after, in: parent(old)) }
             after = relinking(after, from: parent(old), to: parent(move.map(old)), move)
@@ -119,7 +125,7 @@ enum PageMover {
 
         var rewritten: [(path: String, before: String, after: String)] = []
         for file in Library.noteFiles(root) {
-            let before = try String(contentsOfFile: file, encoding: .utf8)
+            guard let before = try Library.linkable(file) else { continue }
             var after = relinking(before, from: parent(file), to: parent(move.map(file)), move)
             if file == path { after = redated(after, from: old, to: day) }
             if after != before { rewritten.append((move.map(file), before, after)) }

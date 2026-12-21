@@ -53,6 +53,7 @@ enum Attachments {
     /// else. The page itself isn't changed.
     static func keep(_ source: URL, for path: String, linking: Bool) throws -> String {
         try check(source)
+        try Vault.refuseSealed(path)
         let name = source.lastPathComponent
         let target: String
         if linking {
@@ -67,6 +68,7 @@ enum Attachments {
 
     /// The same for something that isn't a file yet, such as a pasted picture.
     static func keep(_ data: Data, named name: String, for path: String) throws -> String {
+        try Vault.refuseSealed(path)
         let place = try room(for: name, beside: path)
         try data.write(to: URL(fileURLWithPath: place.file), options: .atomic)
         return row((place.file as NSString).lastPathComponent, place.target,

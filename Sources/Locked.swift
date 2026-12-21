@@ -56,6 +56,40 @@ enum Vault {
         return Data(base64Encoded: String(value.dropFirst(3)))
     }
 
+    /// Whether a sealed note holds its encrypted words and nothing else. Lines
+    /// added to one would spoil them, and the note could never be opened again.
+    static func isWhole(_ text: String) -> Bool {
+        guard let (lines, end) = header(text) else { return false }
+        var words = lines[(end + 1)...].drop { $0.trimmingCharacters(in: .whitespaces).isEmpty }
+        guard words.first == seal else { return false }
+        words = words.dropFirst()
+        while words.last?.isEmpty == true { words = words.dropLast() }
+        return !words.isEmpty && words.dropLast().allSatisfy { $0.count == 76 }
+            && words.allSatisfy { $0.range(of: #"^[A-Za-z0-9+/=]{1,76}$"#, options: .regularExpression) != nil }
+    }
+
+    /// Says no to adding to a private note that isn't open. Files are checked
+    /// before anything is put beside them.
+    static func refuseSealed(_ path: String) throws {
+        if let text = read(path), isSealed(text) { throw VaultError.locked }
+    }
+
+    /// A new note made private the same way as `original`: the same passphrase
+    /// opens it. Writing it fails unless the original is open.
+    static func privately(_ copy: String, like original: String) throws -> String {
+        guard let lock = field("locked", in: original), let old = noteID(of: original),
+              let new = noteID(of: copy), let parts = header(copy) else { throw VaultError.locked }
+        shareKey(from: old, to: new)
+        var lines = parts.lines
+        lines.insert("locked: " + lock, at: parts.end)
+        return lines.joined(separator: "\n")
+    }
+
+    /// For a copy of a private note: it opens with the same key.
+    static func shareKey(from old: String, to new: String) {
+        if let key = key(for: old) { remember(key, for: new) }
+    }
+
     // MARK: Keys
 
     nonisolated(unsafe) private static var keys: [String: SymmetricKey] = [:]
@@ -112,12 +146,13 @@ enum Vault {
     /// `text` is a note not yet locked.
     static func lock(_ text: String, passphrase: String) throws -> (sealed: String, key: SymmetricKey) {
         guard !passphrase.isEmpty else { throw VaultError.emptyPassphrase }
-        guard var (lines, end) = header(text) else { throw VaultError.notLocked }
+        guard let parts = header(text) else { throw VaultError.notLocked }
+        var lines = parts.lines
         var random = [UInt8](repeating: 0, count: 16)
         for i in random.indices { random[i] = UInt8.random(in: 0...255) }
         let salt = Data(random)
         let key = derive(passphrase, salt: salt)
-        lines.insert("locked: v1." + salt.base64EncodedString(), at: end)
+        lines.insert("locked: v1." + salt.base64EncodedString(), at: parts.end)
         let marked = lines.joined(separator: "\n")
         return (try sealed(marked, with: key), key)
     }

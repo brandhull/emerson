@@ -1334,7 +1334,7 @@ let cfTheirs = "---\nid: OTHER\ntitle: \"Talk new\"\nstarred: true\n---\n\ntheir
 let cfTaken = Conflicts.taking(cfTheirs, into: cfMine)
 expect(cfTaken == "---\nid: MINE\ncreated: 2026-01-01T00:00:00Z\ntitle: \"Talk new\"\nstarred: true\n---\n\ntheirs\n", "their words, my identity: \(cfTaken.debugDescription)")
 expect(Conflicts.taking("just words", into: cfMine) == "---\nid: MINE\ncreated: 2026-01-01T00:00:00Z\ntitle: \"Talk\"\n---\n\njust words", "no header of theirs")
-let cfApart = Conflicts.separate(cfTheirs, from: "iPhone", fallback: "Talk")
+let cfApart = try! Conflicts.separate(cfTheirs, from: "iPhone", fallback: "Talk")
 expect(cfApart.contains("title: \"Talk new (iPhone)\"") && !cfApart.contains("id: OTHER") && cfApart.contains("theirs"), "a note of its own: \(cfApart)")
 
 let cfRoot = work + "-conflicts"
@@ -1447,6 +1447,66 @@ expect(Vault.unlocked(onDisk) == nil, "the lock can't come off a closed note")
 let (relocked, _) = try! Vault.lock(diary, passphrase: "correct horse")
 expect(relocked != sealedDiary, "each lock uses a new salt")
 
+// MARK: Private notes that must survive other work
+let pv = work + "/private"
+try? fm.removeItem(atPath: pv)
+try! fm.createDirectory(atPath: pv, withIntermediateDirectories: true)
+func pvNote(_ name: String, _ words: String) -> String {
+    let path = pv + "/" + name + ".md"
+    try! Library.write(Library.blank(titled: name) + words + "\n", to: path)
+    let (sealed, _) = try! Vault.lock(try! String(contentsOfFile: path, encoding: .utf8), passphrase: "pw")
+    try! Library.write(sealed, to: path)
+    return path
+}
+func pvRaw(_ path: String) -> String { try! String(contentsOfFile: path, encoding: .utf8) }
+func pvWords(_ path: String) -> String? {
+    Vault.lockAgain()
+    try? Vault.unlock(pvRaw(path), passphrase: "pw")
+    return Vault.opening(pvRaw(path))
+}
+let pvDay = pvNote("Day", "kept words")
+Vault.lockAgain()
+for added in [["- [ ] added"], ["thanks"]] {
+    var lines = pvRaw(pvDay).components(separatedBy: "\n")
+    TaskLines.appendParagraph(added, to: &lines)
+    expect((try? Library.write(lines.joined(separator: "\n"), to: pvDay)) == nil, "nothing added to a closed private note: \(added)")
+}
+var refused = false
+do { _ = try Attachments.keep(Data([1]), named: "a.png", for: pvDay) } catch VaultError.locked { refused = true } catch {}
+expect(refused && !fm.fileExists(atPath: pv + "/Day"), "nor a file put beside it")
+let pvStarred = Library.setting(title: "Day two", in: pvRaw(pvDay))
+expect((try? Library.write(pvStarred, to: pvDay)) != nil, "its header still changes while closed")
+expect(pvWords(pvDay)?.contains("kept words") == true, "and it still opens")
+
+let pvTalk = pvNote("Talk", "first words")
+let pvTwin = pv + "/Talk 2.md"
+try! fm.copyItem(atPath: pvTalk, toPath: pvTwin)
+let pvClash = Conflict(path: pvTalk, other: .copy(pvTwin))
+Vault.lockAgain()
+expect((try? Conflicts.resolve(pvClash, .keepBoth, other: pvRaw(pvTwin), from: "copy", root: pv)) == nil
+       && pvWords(pvTwin)?.contains("first words") == true, "keep both asks for a closed note to be opened, and leaves it")
+_ = pvWords(pvTalk)
+try! Conflicts.resolve(pvClash, .keepBoth, other: Vault.read(pvTwin)!, from: "copy", root: pv)
+expect(Vault.isSealed(pvRaw(pvTwin)) && !pvRaw(pvTwin).contains("first words"), "the kept copy stays private")
+expect(Vault.noteID(of: pvRaw(pvTwin)) != Vault.noteID(of: pvRaw(pvTalk)) && pvWords(pvTwin)?.contains("first words") == true,
+       "and opens with the same passphrase under its own ID")
+
+let pvEdit = pvNote("Edited", "as it was")
+_ = pvWords(pvEdit)
+try! Library.write(Vault.read(pvEdit)!.replacingOccurrences(of: "as it was", with: "changed elsewhere"), to: pvEdit)
+if case .conflict(let copy) = try! Library.save("my own words", to: pvEdit, was: "as it was") {
+    expect(Vault.isSealed(pvRaw(copy)) && !pvRaw(copy).contains("my own words"), "a conflict copy of a private note is private")
+    expect(pvWords(copy)?.contains("my own words") == true, "and opens")
+} else { expect(false, "expected a conflict copy") }
+
+expect((try? Library.copy(template: pvEdit, titled: "From private", in: pv)) == nil
+       && !fm.fileExists(atPath: pv + "/From private.md"), "a private note is no template")
+let pvLoose = pv + "/Loose.md"
+try! Library.write(Library.blank(titled: "Loose"), to: pvLoose)
+expect((try? PageMover.move(pvLoose, title: "Loose", to: .page(pvEdit), root: pv)) == nil && fm.fileExists(atPath: pvLoose),
+       "nothing is moved under a private note")
+Vault.lockAgain()
+
 // MARK: Clearing finished tasks
 var clearable = split("---\nid: 9\n---\n\n#### Tasks\n\n- [ ] open one\n- [ ] second\n  - [ ] child\n\n*****\n\n#### Quick Notes\n\nhello\n")
 TaskLines.toggle(&clearable, index: 1)                       // "second" is finished
@@ -1460,6 +1520,28 @@ expect(clearedText.contains("- [ ] open one") && clearedText.contains("hello"), 
 expect(TaskLines.completedCount(afterClearing) == 0 && TaskLines.removeCompleted(&afterClearing).isEmpty, "nothing more to clear")
 var plainPage = split("---\n---\n\nplain words\n")
 expect(TaskLines.removeCompleted(&plainPage).isEmpty && TaskLines.completedCount(plainPage) == 0, "no section, nothing done")
+var written = split("## Completed\n\nOur finished projects went well.\n\n- [x] done one\n  a note on it\n- [ ] not yet\n- [x] done two\n\nLast words.\n")
+expect(TaskLines.completedCount(written) == 2, "only finished ones counted")
+let finishedGone = TaskLines.removeCompleted(&written)
+let stayed = written.joined(separator: "\n")
+expect(finishedGone.count == 3 && !stayed.contains("done one") && !stayed.contains("done two") && !stayed.contains("a note on it"), "finished tasks go: \(finishedGone)")
+expect(stayed.contains("## Completed") && stayed.contains("Our finished projects") && stayed.contains("- [ ] not yet") && stayed.contains("Last words."), "writing stays: \(stayed.debugDescription)")
+
+// MARK: A file that isn't text
+let nt = work + "/nontext"
+try? fm.removeItem(atPath: nt)
+try! fm.createDirectory(atPath: nt + "/Other", withIntermediateDirectories: true)
+try! Data([0xff, 0xfe, 0xfa, 0x00, 0xc3]).write(to: URL(fileURLWithPath: nt + "/bad.md"))
+try! Library.write(Library.blank(titled: "Mine"), to: nt + "/Mine.md")
+try! Library.write(Library.blank(titled: "Linker") + "[Mine](Mine.md)\n", to: nt + "/Linker.md")
+expect((try? Library.rename(nt + "/Mine.md", to: "Yours", root: nt)) != nil, "a non-text file doesn't stop a rename")
+expect((try? PageMover.move(nt + "/Yours.md", title: "Yours", to: .folder(nt + "/Other"), root: nt)) != nil, "or a move")
+expect((try? String(contentsOfFile: nt + "/Linker.md", encoding: .utf8))?.contains("(Other/Yours.md)") == true, "links still follow")
+
+// MARK: Uploads waiting from before
+let oldUpload = #"[{"id":"1","audio":"a.m4a","title":"t","summary":"s","showID":"9","publish":true}]"#
+expect((try? JSONDecoder().decode([PendingUpload].self, from: Data(oldUpload.utf8)))?.first?.episodeID == nil
+       && (try? JSONDecoder().decode([PendingUpload].self, from: Data(oldUpload.utf8))) != nil, "an older queue still reads")
 
 // MARK: Deleting archived tasks
 let archiveText = split("---\nid: 7\n---\n\n#### Archived 2026-11-01\n\n- [x] old one (from A)\n- [x] old two (from A)\n\n#### Archived 2026-12-01\n\n- [x] new one (from B)\n  - [ ] child\n")
