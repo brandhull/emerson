@@ -227,7 +227,7 @@ enum Library {
     static func asNew(_ text: String) -> String {
         var lines = text.components(separatedBy: "\n")
         guard lines.first == "---", let end = lines.dropFirst().firstIndex(of: "---") else { return text }
-        let kept = lines[1..<end].filter { !$0.hasPrefix("id: ") && !$0.hasPrefix("created: ") && !$0.hasPrefix("shared: ") && $0 != "shared-protected: true" }
+        let kept = lines[1..<end].filter { !$0.hasPrefix("id: ") && !$0.hasPrefix("created: ") }
         lines.replaceSubrange(1..<end, with: identity() + kept)
         return lines.joined(separator: "\n")
     }

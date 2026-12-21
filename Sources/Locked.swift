@@ -130,18 +130,6 @@ enum Vault {
 
     // MARK: Locking and opening
 
-    /// Words scrambled with a password, for a page that opens in a browser:
-    /// the salt, and the nonce, ciphertext and tag together (as the browser's
-    /// AES-GCM wants them, nonce first).
-    static func seal(_ data: Data, password: String) throws -> (salt: Data, box: Data) {
-        guard !password.isEmpty else { throw VaultError.emptyPassphrase }
-        var random = [UInt8](repeating: 0, count: 16)
-        for i in random.indices { random[i] = UInt8.random(in: 0...255) }
-        let salt = Data(random)
-        let box = try AES.GCM.seal(data, using: derive(password, salt: salt))
-        return (salt, box.combined!)
-    }
-
     /// A note's whole text with its words encrypted, and the key that opens it.
     /// `text` is a note not yet locked.
     static func lock(_ text: String, passphrase: String) throws -> (sealed: String, key: SymmetricKey) {

@@ -24,23 +24,22 @@ enum Attachments {
     @discardableResult
     static func add(_ source: URL, to path: String, linking: Bool, at spot: Spot? = nil) throws -> Spot? {
         try check(source)
-        var lines = try Vault.text(path).components(separatedBy: "\n")
-        let row = [try keep(source, for: path, linking: linking)]
-        var after: Spot?
-        var first = TaskLines.bodyStart(lines)
-        while first < lines.count, lines[first].isEmpty { first += 1 }
-        if let spot, lines.indices.contains(first + spot.line), lines[first + spot.line] == spot.text {
+        try Vault.refuseSealed(path)
+        return try NoteFile.edit(path) { lines in
+            let row = [try keep(source, for: path, linking: linking)]
+            var first = TaskLines.bodyStart(lines)
+            while first < lines.count, lines[first].isEmpty { first += 1 }
+            guard let spot, lines.indices.contains(first + spot.line), lines[first + spot.line] == spot.text else {
+                TaskLines.appendParagraph(row, to: &lines)
+                return nil
+            }
             let count = lines.count
             TaskLines.insertParagraph(row, before: first + spot.line, in: &lines)
             // At the top of a page the new row becomes the body's first line.
             var now = TaskLines.bodyStart(lines)
             while now < lines.count, lines[now].isEmpty { now += 1 }
-            after = Spot(line: first + spot.line + lines.count - count - now, text: spot.text)
-        } else {
-            TaskLines.appendParagraph(row, to: &lines)
-        }
-        try Library.write(lines.joined(separator: "\n"), to: path)
-        return after
+            return Spot(line: first + spot.line + lines.count - count - now, text: spot.text)
+        }.result
     }
 
     static func check(_ source: URL) throws {
@@ -118,13 +117,15 @@ enum Attachments {
     }
 
     private static func remove(from path: String, url: URL, linked: Bool, row: (String) -> Bool) throws -> [Change.Item] {
-        var lines = try Vault.text(path).components(separatedBy: "\n")
-        let code = TaskLines.codeLines(lines)
-        guard let i = lines.indices.first(where: { !code.contains($0) && row(lines[$0]) }) else { return [] }
-        lines.remove(at: i)
-        while i > 0, i < lines.count, lines[i].isEmpty, lines[i - 1].isEmpty { lines.remove(at: i) }
-        let text = lines.joined(separator: "\n")
-        try Library.write(text, to: path)
+        try Vault.refuseSealed(path)
+        let edit = try NoteFile.edit(path) { lines in
+            let code = TaskLines.codeLines(lines)
+            guard let i = lines.indices.first(where: { !code.contains($0) && row(lines[$0]) }) else { return false }
+            lines.remove(at: i)
+            while i > 0, i < lines.count, lines[i].isEmpty, lines[i - 1].isEmpty { lines.remove(at: i) }
+            return true
+        }
+        guard edit.result, let text = edit.words.after else { return [] }
         let stillUsed = text.contains(folderName + "/" + PageMover.encoded(url.lastPathComponent) + ")")
         // Only a copy among the page's own files is Emerson's to throw away.
         let own = url.path.hasPrefix(String(path.dropLast(3)) + "/" + folderName + "/")

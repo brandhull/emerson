@@ -216,9 +216,8 @@ let tools: [Tool] = [
          about: { "add words to “\(string($0, "path") ?? "")”" },
          run: { args in
              let (path, note) = try openNote(try need(args, "path"))
-             var lines = try readLines(path)
-             TaskLines.appendParagraph(try need(args, "text").components(separatedBy: "\n"), to: &lines)
-             try Library.write(lines.joined(separator: "\n"), to: path)
+             let new = try need(args, "text").components(separatedBy: "\n")
+             try NoteFile.edit(path) { TaskLines.appendParagraph(new, to: &$0) }
              return "Added to “\(note.title)”."
          }),
     Tool(name: "replace_note_body", summary: "Replace all of a note's words. Read it first, and keep what should stay: nothing is kept for you.",
@@ -226,10 +225,12 @@ let tools: [Tool] = [
          about: { "rewrite all of “\(string($0, "path") ?? "")”" },
          run: { args in
              let (path, note) = try openNote(try need(args, "path"))
-             let lines = try readLines(path)
-             let start = TaskLines.bodyStart(lines)
-             let head = start > 0 ? lines[..<start].joined(separator: "\n") + "\n\n" : ""
-             try Library.write(head + (string(args, "body") ?? "").trimmingCharacters(in: .newlines) + "\n", to: path)
+             let body = (string(args, "body") ?? "").trimmingCharacters(in: .newlines)
+             try NoteFile.edit(path) { lines in
+                 let start = TaskLines.bodyStart(lines)
+                 let head = start > 0 ? lines[..<start].joined(separator: "\n") + "\n\n" : ""
+                 lines = (head + body + "\n").components(separatedBy: "\n")
+             }
              return "Rewrote “\(note.title)”."
          }),
     Tool(name: "add_task", summary: "Add a task. With a note it goes in that note; otherwise in the daily note of its due day (today if no day).",
@@ -240,9 +241,7 @@ let tools: [Tool] = [
              let due = try string(args, "due").map { try day($0) }
              let path = try string(args, "path").map { try openNote($0).path } ?? ensureDaily(due ?? Day.today)
              if parse(path)?.locked == true { throw Refused(words: "That day's note is private. It stays locked to Claude.") }
-             var lines = try readLines(path)
-             TaskLines.add(&lines, text: text, due: due)
-             try Library.write(lines.joined(separator: "\n"), to: path)
+             try NoteFile.edit(path) { TaskLines.add(&$0, text: text, due: due) }
              return "Added the task to \(String(path.dropFirst(root.count + 1)))."
          }),
     Tool(name: "complete_task", summary: "Check off an open task (or open a done one again). It moves under Completed. Use the note path and task number from list_tasks.",
@@ -250,18 +249,19 @@ let tools: [Tool] = [
          about: { "check off task \($0["index"] ?? "") in “\(string($0, "path") ?? "")”" },
          run: { args in
              let (path, note) = try openNote(try need(args, "path"))
-             var lines = try readLines(path)
-             let all = TaskLines.entries(lines)
-             guard let index = args["index"] as? Int else { throw Refused(words: "“index” is needed.") }
-             var chosen = index
-             if let text = string(args, "text") {
-                 guard let found = TaskLines.find(lines, index: index, text: text) else { throw Refused(words: "That task has changed. List the tasks again.") }
-                 chosen = found
-             }
-             guard all.indices.contains(chosen) else { throw Refused(words: "No task \(chosen) in that note.") }
-             TaskLines.toggle(&lines, index: chosen, stays: note.rel.hasPrefix("Templates/"))
-             try Library.write(lines.joined(separator: "\n"), to: path)
-             return "Done: \(all[chosen].text)"
+             let done = try NoteFile.edit(path) { lines in
+                 let all = TaskLines.entries(lines)
+                 guard let index = args["index"] as? Int else { throw Refused(words: "“index” is needed.") }
+                 var chosen = index
+                 if let text = string(args, "text") {
+                     guard let found = TaskLines.find(lines, index: index, text: text) else { throw Refused(words: "That task has changed. List the tasks again.") }
+                     chosen = found
+                 }
+                 guard all.indices.contains(chosen) else { throw Refused(words: "No task \(chosen) in that note.") }
+                 TaskLines.toggle(&lines, index: chosen, stays: note.rel.hasPrefix("Templates/"))
+                 return all[chosen].text
+             }.result
+             return "Done: \(done)"
          }),
     Tool(name: "move_note", summary: "Move a note, with its sub-notes, to another folder. Links to it are kept working.",
          kind: .destructive, properties: ["path": property("string", "The note's path."), "folder": property("string", "The folder to move it to.")], required: ["path", "folder"],

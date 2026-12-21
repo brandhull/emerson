@@ -517,13 +517,8 @@ final class WindowModel: ObservableObject {
                 store.noteFolders.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }?.path
             } ?? store.root
             do {
-                let path = try store.addNote(value("title") ?? "Untitled", in: folder)
                 let body = [value("text"), value("url").map { "[\($0)](\($0))" }].compactMap { $0 }.joined(separator: "\n\n")
-                if !body.isEmpty, let old = try? String(contentsOfFile: path, encoding: .utf8) {
-                    try Library.write(old.trimmingCharacters(in: .newlines) + "\n\n" + body + "\n", to: path)
-                    store.reload()
-                }
-                open(path)
+                open(try store.addNote(value("title") ?? "Untitled", in: folder, text: body))
             } catch { notice = Notice(text: error.localizedDescription) }
         default: break
         }
@@ -562,8 +557,8 @@ final class WindowModel: ObservableObject {
         let newTab = choice.indexOfSelectedItem == 1
         UserDefaults.standard.set(newTab, forKey: "webLinksNewTab")
         let html = WebPage.html(Export.Source(path: page.path, title: page.title, body: page.body),
-                                includeSubNotes: true, picture: { WebShare.picture($0) }, subPage: source,
-                                serif: page.shownFont == .serif, theme: WebShare.theme, linksInNewTab: newTab)
+                                includeSubNotes: true, picture: { WebPage.picture($0) }, subPage: source,
+                                serif: page.shownFont == .serif, linksInNewTab: newTab)
         do {
             try html.write(to: url, atomically: true, encoding: .utf8)
             NSWorkspace.shared.open(url)

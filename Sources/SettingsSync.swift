@@ -11,7 +11,7 @@ enum SettingsSync {
 
     /// The choices shared between devices (their UserDefaults keys).
     static let keys = ["defaultFont", "defaultWide", "smartQuotes", "checkSpelling", "correctSpelling", "weekStart",
-                       "shareTheme", "theme", "appearance", "dailyNotes", "weeklyFolder", "weeklyTemplate", "weeklyMinutes"]
+                       "theme", "appearance", "dailyNotes", "weeklyFolder", "weeklyTemplate", "weeklyMinutes"]
 
     struct Entry {
         var value: Any

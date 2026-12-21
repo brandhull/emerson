@@ -161,25 +161,4 @@ extension NoteStore {
         let above = page.folders + ancestors(of: page).map(\.title)
         return above.isEmpty ? nil : above.joined(separator: " › ")
     }
-
-    /// Adds lines as a paragraph of their own at the end of a note.
-    func append(_ new: [String], to path: String) throws {
-        // An open editor saves first, then takes up what is added.
-        saveOpenEditors()
-        guard let text = Change.read(path) else { throw SafetyError.unreadable((path as NSString).lastPathComponent) }
-        var lines = text.components(separatedBy: "\n")
-        TaskLines.appendParagraph(new, to: &lines)
-        try Library.write(lines.joined(separator: "\n"), to: path)
-        reload()
-    }
-
-    /// Adds a task to a chosen note.
-    func addTask(_ task: String, due: String?, to path: String) throws {
-        saveOpenEditors()
-        guard let text = Change.read(path) else { throw SafetyError.unreadable((path as NSString).lastPathComponent) }
-        var lines = text.components(separatedBy: "\n")
-        TaskLines.add(&lines, text: task, due: due)
-        try Library.write(lines.joined(separator: "\n"), to: path)
-        reload()
-    }
 }

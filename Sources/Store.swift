@@ -18,8 +18,6 @@ struct Page: Identifiable, Hashable {
     var locked = false           // a private note, its words encrypted in the file
     var font: NoteFont?          // its own font; none means the Settings default
     var shownFont: NoteFont { font ?? NoteFont.preferred }
-    var sharedID: String?        // published as a web page at this id
-    var sharedProtected = false  // ... locked with a password
     var open = false             // a locked note that has been unlocked, its words readable
     var wideChoice: Bool?        // `width: wide` or `width: usual` in its header; none follows Settings
     static let defaultWideKey = "defaultWide"
@@ -320,22 +318,6 @@ final class NoteStore: ObservableObject {
         }
     }
 
-    // MARK: Public links
-
-    /// Writes (or takes off) a note's record of being shared: it travels with
-    /// the note, so every device knows. A star-like change, not an edit.
-    func setShared(_ path: String, id: String?, protected: Bool) throws {
-        try rewrite(path, touching: false) { lines in
-            guard lines.first == "---", let end = lines.dropFirst().firstIndex(of: "---") else { return }
-            var head = Array(lines[1..<end]).filter { !$0.hasPrefix("shared: ") && $0 != "shared-protected: true" }
-            if let id {
-                head.append("shared: \(id)")
-                if protected { head.append("shared-protected: true") }
-            }
-            lines.replaceSubrange(1..<end, with: head)
-        }
-    }
-
     // MARK: Private notes
 
     /// Makes a note private: its words are encrypted in its file, and any
@@ -471,16 +453,12 @@ final class NoteStore: ObservableObject {
         var pinned = false
         var noteID: String?
         var created: Date?
-        var sharedID: String?
-        var sharedProtected = false
         var font: NoteFont?
         var wide: Bool?
         for line in front {
             if line == "width: wide" { wide = true }
             if line == "width: usual" { wide = false }
             if let named = NoteFont.from(header: line) { font = named }
-            if line.hasPrefix("shared: ") { sharedID = String(line.dropFirst(8)) }
-            if line == "shared-protected: true" { sharedProtected = true }
             if line.hasPrefix("id: ") { noteID = String(line.dropFirst(4)) }
             if line.hasPrefix("created: ") { created = Self.stamp.date(from: String(line.dropFirst(9))) }
             if line.hasPrefix("title: ") {
@@ -496,8 +474,8 @@ final class NoteStore: ObservableObject {
         created = created ?? about[.creationDate] as? Date ?? modified
         found[path] = Page(path: path, title: title, starred: starred, parent: parent,
                            folders: folders, body: body, modified: modified, created: created!, noteID: noteID,
-                           unreadable: read == nil, locked: locked, font: font, sharedID: sharedID,
-                           sharedProtected: sharedProtected, open: opened != nil, wideChoice: wide)
+                           unreadable: read == nil, locked: locked, font: font, 
+                           open: opened != nil, wideChoice: wide)
         found[path]?.pinned = pinned
         let subfolder = String(path.dropLast(3))
         var subs: [String] = []
@@ -791,21 +769,36 @@ final class NoteStore: ObservableObject {
 
     // MARK: Changing
 
+    /// Every change to notes made where they are goes through here: open
+    /// editors save first, and what's shown is read again afterwards.
+    private func changing<Result>(_ work: () throws -> Result) rethrows -> Result {
+        flushEditors()
+        defer { reload() }
+        return try work()
+    }
+
+    /// Changes one note's lines (see `NoteFile`), kept so it can be undone.
     @discardableResult
     private func rewrite(_ path: String, touching: Bool = true,
                          _ change: (inout [String]) throws -> Void) throws -> Change {
-        flushEditors()
-        defer { reload() }
-        return try Change.recording(path, touching: touching) {
-            guard let text = Change.read(path) else {
-                throw SafetyError.unreadable(pages[path]?.title ?? (path as NSString).lastPathComponent)
+        try changing {
+            try Change.recording(path, touching: touching) {
+                try NoteFile.edit(path, touching: touching, change)
+                return []
             }
-            var lines = text.components(separatedBy: "\n")
-            try change(&lines)
-            let new = lines.joined(separator: "\n")
-            if new != text { try Library.write(new, to: path, touching: touching) }
-            return []
         }
+    }
+
+    /// Adds lines as a paragraph of their own at the end of a note.
+    @discardableResult
+    func append(_ new: [String], to path: String) throws -> Change {
+        try rewrite(path) { TaskLines.appendParagraph(new, to: &$0) }
+    }
+
+    /// Adds a task to a chosen note.
+    @discardableResult
+    func addTask(_ task: String, due: String?, to path: String) throws -> Change {
+        try rewrite(path) { TaskLines.add(&$0, text: task, due: due) }
     }
 
     /// Puts back what a change did, answering with the change that redoes it.
@@ -902,44 +895,39 @@ final class NoteStore: ObservableObject {
 
     @discardableResult
     func attach(_ files: [URL], to path: String, linking: Bool, at spot: Attachments.Spot? = nil) throws -> Change {
-        flushEditors()
-        defer { reload() }
-        // All or none: a folder among them stops it before any is added.
-        for file in files { try Attachments.check(file) }
-        return try Change.recording(path) {
-            var spot = spot
-            for file in files { spot = try Attachments.add(file, to: path, linking: linking, at: spot) }
-            return []
+        try changing {
+            // All or none: a folder among them stops it before any is added.
+            for file in files { try Attachments.check(file) }
+            return try Change.recording(path) {
+                var spot = spot
+                for file in files { spot = try Attachments.add(file, to: path, linking: linking, at: spot) }
+                return []
+            }
         }
     }
 
     @discardableResult
     func removeFile(_ file: Media.File, from path: String) throws -> Change {
-        flushEditors()
-        defer { reload() }
-        return try Change.recording(path) { try Attachments.remove(file, from: path) }
+        try changing { try Change.recording(path) { try Attachments.remove(file, from: path) } }
     }
 
     @discardableResult
     func removePicture(_ picture: Media.Picture, from path: String) throws -> Change {
-        flushEditors()
-        defer { reload() }
-        return try Change.recording(path) { try Attachments.remove(picture, from: path) }
+        try changing { try Change.recording(path) { try Attachments.remove(picture, from: path) } }
     }
 
     /// The mark of the block that starts at `bodyLine` of the note's body,
     /// written into the file if the block has none. Nil for a block that can't
     /// carry one (a code block).
     func blockID(in path: String, bodyLine: Int) throws -> String? {
-        flushEditors()
-        defer { reload() }
-        var lines = try Vault.text(path).components(separatedBy: "\n")
-        var first = TaskLines.bodyStart(lines)
-        while first < lines.count, lines[first].isEmpty { first += 1 }
-        let before = lines
-        guard let id = BlockLinks.ensureID(in: &lines, at: first + bodyLine) else { return nil }
-        if lines != before { try Library.write(lines.joined(separator: "\n"), to: path) }
-        return id
+        try changing {
+            try Vault.refuseSealed(path)
+            return try NoteFile.edit(path) { lines in
+                var first = TaskLines.bodyStart(lines)
+                while first < lines.count, lines[first].isEmpty { first += 1 }
+                return BlockLinks.ensureID(in: &lines, at: first + bodyLine)
+            }.result
+        }
     }
 
     /// The page a link into Emerson points at.
@@ -1020,10 +1008,7 @@ final class NoteStore: ObservableObject {
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         let path = try addNote(title, in: folder)
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !words.isEmpty, let old = try? String(contentsOfFile: path, encoding: .utf8) {
-            try Library.write(old.trimmingCharacters(in: .newlines) + "\n\n" + words + "\n", to: path)
-            reload()
-        }
+        if !words.isEmpty { try append(words.components(separatedBy: "\n"), to: path) }
         return path
     }
 
@@ -1136,49 +1121,59 @@ final class NoteStore: ObservableObject {
     /// Moves the finished tasks lying out on these notes under their Completed
     /// sections. Undo puts every note back as it was.
     func sweepFinished(on paths: [String]) throws -> (change: Change, count: Int) {
-        flushEditors()
-        defer { reload() }
-        var change = Change()
-        var count = 0
-        for path in paths {
-            guard let page = pages[path], !page.locked || page.open, let before = Change.read(path) else { continue }
-            var lines = before.components(separatedBy: "\n")
-            let moved = TaskLines.sweepFinished(&lines)
-            guard moved > 0 else { continue }
-            let after = lines.joined(separator: "\n")
-            try Library.write(after, to: path)
-            change.words.append(Change.Words(path: path, before: before, after: after))
-            count += moved
+        try changing {
+            var change = Change()
+            var count = 0
+            for path in paths {
+                guard let page = pages[path], !page.locked || page.open, Change.read(path) != nil else { continue }
+                let edit = try NoteFile.edit(path) { TaskLines.sweepFinished(&$0) }
+                guard edit.result > 0 else { continue }
+                change.words.append(edit.words)
+                count += edit.result
+            }
+            return (change, count)
         }
-        return (change, count)
     }
 
     /// Takes the finished tasks off these pages. Deleted, they are gone (Undo
     /// brings them back); archived, they are kept under today's date in an
     /// "Archived Tasks" note in `folder`, each marked with the note it came from.
     func clearCompleted(on paths: [String], archive: Bool, into folder: String) throws -> (change: Change, count: Int) {
-        flushEditors()
-        defer { reload() }
-        var change = Change()
-        var kept: [String] = []
-        var count = 0
-        for path in paths {
-            guard let page = pages[path], !page.locked || page.open, let before = Change.read(path) else { continue }
-            var lines = before.components(separatedBy: "\n")
-            let number = TaskLines.completedCount(lines)
-            let removed = TaskLines.removeCompleted(&lines)
-            guard !removed.isEmpty else { continue }
-            let after = lines.joined(separator: "\n")
-            try Library.write(after, to: path)
-            change.words.append(Change.Words(path: path, before: before, after: after))
-            count += number
-            if archive { kept += Self.archived(removed, from: page.title) }
+        try changing {
+            // First find what would go, so it can be kept before it is taken.
+            var found: [String] = []
+            var kept: [String] = []
+            var count = 0
+            for path in paths {
+                guard let page = pages[path], !page.locked || page.open, let text = Change.read(path) else { continue }
+                var lines = text.components(separatedBy: "\n")
+                let number = TaskLines.completedCount(lines)
+                let removed = TaskLines.removeCompleted(&lines)
+                guard !removed.isEmpty else { continue }
+                found.append(path)
+                count += number
+                if archive { kept += Self.archived(removed, from: page.title) }
+            }
+            var change = Change()
+            // If the archive can't be written, the tasks stay where they are.
+            if !kept.isEmpty { change.words.append(try keepArchived(kept, in: folder)) }
+            for path in found {
+                change.words.append(try NoteFile.edit(path) { _ = TaskLines.removeCompleted(&$0) }.words)
+            }
+            return (change, count)
         }
-        if archive, !kept.isEmpty {
-            let place = folder == dailyFolder || folder == templatesFolder || folder.hasPrefix(Library.bin(root)) ? root : folder
-            let path = "\(place)/\(Self.archiveTitle).md"
-            let before = Change.read(path)
-            var lines = (before ?? Library.blank(titled: Self.archiveTitle)).components(separatedBy: "\n")
+    }
+
+    /// Writes finished tasks into the archive note of `folder`, making it if needed.
+    private func keepArchived(_ kept: [String], in folder: String) throws -> Change.Words {
+        let place = folder == dailyFolder || folder == templatesFolder || folder.hasPrefix(Library.bin(root)) ? root : folder
+        let path = "\(place)/\(Self.archiveTitle).md"
+        let new = !FileManager.default.fileExists(atPath: path)
+        if new {
+            if Library.isComingFromICloud(path) { throw ICloudError.stillComing }
+            try Library.write(Library.blank(titled: Self.archiveTitle), to: path)
+        }
+        var words = try NoteFile.edit(path) { lines in
             let heading = "#### Archived \(Day.today)"
             if !lines.contains(heading) { TaskLines.appendParagraph([heading], to: &lines) }
             if let at = lines.firstIndex(of: heading) {
@@ -1188,11 +1183,9 @@ final class NoteStore: ObservableObject {
                 if end == at + 1 { lines.insert("", at: end); end += 1 }
                 lines.insert(contentsOf: kept, at: end)
             }
-            let after = lines.joined(separator: "\n")
-            try Library.write(after, to: path)
-            change.words.append(Change.Words(path: path, before: before, after: after))
-        }
-        return (change, count)
+        }.words
+        if new { words.before = nil }
+        return words
     }
 
     /// Whether a page is the note archived tasks are kept in.
@@ -1208,15 +1201,11 @@ final class NoteStore: ObservableObject {
     /// Deletes archived tasks from the Archived Tasks note: those of the days
     /// `suits` says yes to. Undo brings them back.
     func deleteArchived(_ path: String, where suits: (String) -> Bool) throws -> (change: Change, count: Int) {
-        flushEditors()
-        defer { reload() }
-        guard let before = Change.read(path) else { throw SafetyError.unreadable(pages[path]?.title ?? "That note") }
-        var lines = before.components(separatedBy: "\n")
-        let count = TaskLines.removeArchived(&lines, where: suits)
-        guard count > 0 else { return (Change(), 0) }
-        let after = lines.joined(separator: "\n")
-        try Library.write(after, to: path)
-        return (Change(words: [Change.Words(path: path, before: before, after: after)]), count)
+        try changing {
+            let edit = try NoteFile.edit(path) { TaskLines.removeArchived(&$0, where: suits) }
+            guard edit.result > 0 else { return (Change(), 0) }
+            return (Change(words: [edit.words]), edit.result)
+        }
     }
 
     /// Finished tasks as they are kept: no note of where they were finished

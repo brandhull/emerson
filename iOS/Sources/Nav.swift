@@ -70,7 +70,6 @@ enum Sheet: Identifiable {
     case renameFolder(String)
     case deleteFolder(String)
     case deleted
-    case shareLink(String)
     case versions(String)
     case attach(path: String, pictures: Bool)
 
@@ -92,7 +91,6 @@ enum Sheet: Identifiable {
         case .renameFolder(let p): "renameFolder " + p
         case .deleteFolder(let p): "deleteFolder " + p
         case .deleted: "deleted"
-        case .shareLink(let p): "shareLink " + p
         case .versions(let p): "versions " + p
         case .attach(let p, _): "attach " + p
         case .lock(let p): "lock " + p

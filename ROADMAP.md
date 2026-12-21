@@ -40,8 +40,6 @@ a personal project, so treat "next" as my intentions, not promises.
 - Settings syncing between devices.
 - Shortcuts actions, the other `emerson://` links, photo input on iPhone, the share sheet from other apps.
 - The Mac Claude-access approval prompt and connecting it to Claude Desktop or Code.
-- Public links: the page maker, password lock and AWS template exist; nothing has
-  been deployed or uploaded to a real server.
 - Mac editor details on a real keyboard: some shortcuts and arrow-key behavior.
 
 ## Next
@@ -52,7 +50,6 @@ a personal project, so treat "next" as my intentions, not promises.
 
 ## Later, maybe
 - Save a note as a web page (one HTML file that keeps Emerson's look), to open in a browser.
-- Public links: the page maker, password lock and AWS template are built; nothing has been deployed or tried, and there is no timeline.
 - Wide pages, chosen per note (the layout is built so this stays possible).
 - Links to individual blocks (the importer records the original targets).
 - Add to Calendar, keyboard shortcuts and rich sharing on iPhone and iPad.

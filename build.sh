@@ -39,7 +39,7 @@ PLIST
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" -c "Set :CFBundleVersion $BUILD" "$APP/Contents/Info.plist"
 xcrun swiftc -O -parse-as-library -target arm64-apple-macos14.0 Sources/*.swift -o "$APP/Contents/MacOS/Emerson"
 # The MCP server Claude starts, built from the same rules as the app.
-xcrun swiftc -O -target arm64-apple-macos14.0 MCP/main.swift Sources/MCPLink.swift Sources/Tasks.swift Sources/Days.swift \
+xcrun swiftc -O -target arm64-apple-macos14.0 MCP/main.swift Sources/MCPLink.swift Sources/NoteFile.swift Sources/Tasks.swift Sources/Days.swift \
   Sources/Sorting.swift Sources/Moving.swift Sources/Library.swift Sources/Media.swift Sources/Attachments.swift \
   Sources/CraftMarkdown.swift Sources/Search.swift Sources/Changes.swift Sources/Locked.swift \
   -o "$APP/Contents/MacOS/emerson-mcp"

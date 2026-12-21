@@ -46,16 +46,14 @@ targets:
           - RowDrop.swift
           - Export.swift
           - WebPage.swift
-          - WebShare.swift
-          - WebShareStore.swift
           - VoiceCore.swift
           - VoiceRecorder.swift
           - VoiceTranscribe.swift
           - VoiceFlow.swift
           - VoiceViews.swift
-          - PublicLinkSettings.swift
           - Locked.swift
           - Store.swift
+          - NoteFile.swift
           - NoteFont.swift
           - SettingsSync.swift
     # The invented notes ride inside the app, for trying it without your own.
@@ -77,6 +75,7 @@ targets:
     info:
       path: Info.plist
       properties:
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSMicrophoneUsageDescription: Emerson records audio notes and turns them into notes.
         NSSpeechRecognitionUsageDescription: Emerson turns your recorded audio notes into text on this device. Nothing is sent away to be transcribed.
         UIBackgroundModes: [audio]
@@ -125,6 +124,7 @@ targets:
     info:
       path: Share/Info.plist
       properties:
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDisplayName: Emerson
         NSExtension:
           NSExtensionPointIdentifier: com.apple.share-services

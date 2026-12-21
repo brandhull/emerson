@@ -1,13 +1,13 @@
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 /// A note as one self-contained web page, for sharing by link: its words,
 /// pictures (inside the page), checkboxes and sub-notes, readable in light and
-/// dark, with nothing that points back into Emerson. A page can also be locked
-/// with a password, in the page itself, so the server only ever holds scrambled
-/// words.
+/// dark, with nothing that points back into Emerson.
 enum WebPage {
     /// The most picture data a page takes in (before it is written into the page,
-    /// which adds a third), so a page stays under what the upload allows.
+    /// which adds a third), so a page stays a reasonable size.
     static let pictureBudget = 3_500_000
 
     struct Picture {
@@ -260,38 +260,20 @@ enum WebPage {
         return s
     }
 
-    // MARK: Locking a page with a password
+    // MARK: Pictures
 
-    /// The same page, scrambled with a password: AES-GCM, the key made from the
-    /// password with PBKDF2 (SHA-256, 210,000 rounds) and a fresh salt, as the
-    /// browser's own crypto does it. Opening it asks for the password in the page.
-    static func locked(_ page: String, title: String, password: String, serif: Bool = false, theme: Theme = .auto) throws -> String {
-        let sealed = try Vault.seal(Data(page.utf8), password: password)
-        return """
-        <!doctype html>
-        <html lang="en"><head><meta charset="utf-8">
-        <meta name="viewport" content="width=device-width,initial-scale=1">
-        <meta name="robots" content="noindex,nofollow">
-        <title>\(escape(title))</title>
-        <style>\(style)\(serif ? ":root{--font:\(serifStack)}" : "")
-        form{max-width:22rem;margin:20vh auto 0;text-align:center}
-        input{font:inherit;width:100%;box-sizing:border-box;padding:.7rem .9rem;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--fg)}
-        button{font:inherit;margin-top:.8rem;width:100%;padding:.7rem;border-radius:10px;border:0;background:var(--link);color:#fff;font-weight:600}
-        #err{color:#d33;min-height:1.4rem;margin-top:.6rem}
-        </style>\(toggle(theme))</head>
-        <body><button id="mode" aria-label="Light or dark"></button><main id="m"><form id="f"><h1>\(escape(title))</h1><p style="color:var(--quiet)">This page is locked.</p>
-        <input id="p" type="password" placeholder="Password" autocomplete="current-password" autofocus required>
-        <button>Open</button><div id="err"></div></form></main>
-        <script>
-        const salt="\(sealed.salt.base64EncodedString())",data="\(sealed.box.base64EncodedString())";
-        const b=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
-        document.getElementById("f").onsubmit=async e=>{e.preventDefault();const err=document.getElementById("err");err.textContent="";
-        try{const k=await crypto.subtle.importKey("raw",new TextEncoder().encode(document.getElementById("p").value.normalize("NFC")),"PBKDF2",false,["deriveKey"]);
-        const key=await crypto.subtle.deriveKey({name:"PBKDF2",salt:b(salt),iterations:\(Vault.rounds),hash:"SHA-256"},k,{name:"AES-GCM",length:256},false,["decrypt"]);
-        const all=b(data);const plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:all.slice(0,12)},key,all.slice(12));
-        document.open();document.write(new TextDecoder().decode(plain));document.close();}
-        catch(x){err.textContent="That isn't the password."}};
-        </script></body></html>
-        """
+    /// A picture shrunk to fit a web page: no more than 1600 points across,
+    /// as a JPEG (or kept as it is if it is small, or a PNG or GIF).
+    static func picture(_ found: Media.Picture) -> WebPage.Picture? {
+        guard found.url.isFileURL, let source = CGImageSourceCreateWithURL(found.url as CFURL, nil) else { return nil }
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                        kCGImageSourceCreateThumbnailWithTransform: true,
+                                        kCGImageSourceThumbnailMaxPixelSize: 1600]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        let out = NSMutableData()
+        guard let target = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(target, image, [kCGImageDestinationLossyCompressionQuality: 0.78] as CFDictionary)
+        guard CGImageDestinationFinalize(target) else { return nil }
+        return WebPage.Picture(mime: "image/jpeg", data: out as Data)
     }
 }

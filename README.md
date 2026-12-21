@@ -102,7 +102,6 @@ replacement for Craft.
 - Blocks: a note is plain markdown, not a tree of movable blocks
 - Endless block formatting: the "card" format, background colors, page headers and so on
 - Text coloring and highlighting
-- Public pages (built, but not finished; see "Public links" below)
 - An API for other apps (Claude can reach Emerson through its local MCP server, but there is no web API)
 
 ## What Emerson has that Craft doesn't, as far as I know
@@ -267,14 +266,6 @@ The importer keeps folders and sub-notes, repairs links between notes, downloads
 pictures, turns shaded blocks into callouts and scheduled or deadline dates into
 due dates, and writes a report of anything it could not convert.
 
-## Public links (not finished, and no timeline for addressing this)
-
-`Share/template.json` is a CloudFormation stack (a private S3 bucket behind
-CloudFront and one small Lambda) and `Share/deploy.sh` deploys it. The app can
-then publish a note as a self-contained web page at an unguessable address,
-optionally password-locked in the browser. This is built but **has not been
-deployed or tried against a real server yet.**
-
 ## State of things
 
 Honestly: the Mac, iPhone and iPad apps all run on my own devices, and editing the
@@ -291,7 +282,6 @@ system update. See [ROADMAP.md](ROADMAP.md) for what is built and what is not.
 | `iOS/` | The iPhone and iPad app (`project.yml`, `Sources/`, `app.sh`) |
 | `MCP/` | The local MCP server |
 | `Tests/`, `test.sh` | Checks for the file rules (tasks, moving, search, safety, …) |
-| `Share/` | AWS template for public links |
 | `scripts/` | Craft importer, icon generator |
 | `Design/` | App icon sources |
 | `fake_notes.py` | Invented sample notes |

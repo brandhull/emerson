@@ -17,19 +17,6 @@ enum PinError: LocalizedError {
     }
 }
 
-enum SafetyError: LocalizedError {
-    case unreadable(String), taskChanged, folderMissing, folderInside
-
-    var errorDescription: String? {
-        switch self {
-        case .unreadable(let name): "“\(name)” can't be read, so nothing was changed."
-        case .taskChanged: "That task changed elsewhere. Nothing was checked; look again and retry."
-        case .folderMissing: "The notes folder can't be found, so nothing was saved."
-        case .folderInside: "Pick a folder outside your current notes folder and outside the backups."
-        }
-    }
-}
-
 /// What is in a folder: every file's place, size and time of last change. Two
 /// that match mean nothing needs reading or copying again.
 enum Fingerprint {

@@ -22,7 +22,6 @@ struct SheetContent: View {
         case .renameFolder(let path): RenameFolderSheet(path: path)
         case .deleteFolder(let path): DeleteFolderSheet(path: path)
         case .deleted: DeletedSheet()
-        case .shareLink(let path): ShareLinkSheet(path: path)
         case .versions(let path): VersionsSheet(path: path)
         case .attach(let path, let pictures): AttachSheet(path: path, pictures: pictures)
         case .lock(let path): LockSheet(path: path)

@@ -1587,21 +1587,6 @@ expect(webHTML.contains("noindex"), "kept out of search engines")
 let opens = webHTML.components(separatedBy: "<ul").count - 1 + webHTML.components(separatedBy: "<ol").count - 1
 let closes = webHTML.components(separatedBy: "</ul>").count - 1 + webHTML.components(separatedBy: "</ol>").count - 1
 expect(opens == closes, "lists balanced: \(opens) \(closes)")
-let lockedPage = try! WebPage.locked(webHTML, title: "Plans", password: "open sesame")
-expect(!lockedPage.contains("Deeper words.") && !lockedPage.contains("bold") && lockedPage.contains("crypto.subtle"), "locked page holds only scrambled words")
-if CommandLine.arguments.count > 3 { try! lockedPage.write(toFile: CommandLine.arguments[3] + "/locked.html", atomically: true, encoding: .utf8); try! webHTML.write(toFile: CommandLine.arguments[3] + "/open.html", atomically: true, encoding: .utf8) }
-
-// MARK: Public link setup
-let setupSample = WebShare.Setup(publish: "https://abc.lambda-url.us-east-1.on.aws/", base: "https://d123.cloudfront.net/", token: String(repeating: "k", count: 40))
-let setupCode = WebShare.code(for: setupSample)
-let setupBack = WebShare.setup(fromCode: "  " + setupCode + "\n")
-expect(setupBack?.publish == "https://abc.lambda-url.us-east-1.on.aws" && setupBack?.base == "https://d123.cloudfront.net" && setupBack?.token == setupSample.token, "setup code round trip: \(String(describing: setupBack))")
-expect(WebShare.setup(fromCode: "nonsense") == nil && WebShare.setup(fromCode: WebShare.prefix + "AAAA") == nil, "bad setup codes refused")
-expect(WebShare.setup(fromCode: WebShare.code(for: .init(publish: "http://x", base: "https://y", token: String(repeating: "k", count: 40)))) == nil, "plain http refused")
-expect(WebShare.setup(fromCode: WebShare.code(for: .init(publish: "https://x", base: "https://y", token: "short"))) == nil, "short secret refused")
-let sharedID = WebShare.newID()
-expect(sharedID.count == 22 && sharedID.range(of: #"^[A-Za-z0-9_-]{22}$"#, options: .regularExpression) != nil && sharedID != WebShare.newID(), "page ids")
-expect(WebShare.link(sharedID, setupBack!)?.absoluteString == "https://d123.cloudfront.net/p/" + sharedID, "link")
 
 do {
     var lines = ["---", "title: T", "---", "", "- [ ] Old words <!-- due: 2026-12-03 -->", "- [x] Done one <!-- from: Plans -->"]
@@ -1635,8 +1620,6 @@ do {
     expect(Captures.ownTitle("  ", text: words) == nil, "a blank title is nothing")
 }
 
-print("\(checks) checks, \(failures) failures")
-exit(failures == 0 ? 0 : 1)
 
 // An indented paragraph under a numbered item doesn't restart the count.
 do {
@@ -1812,3 +1795,91 @@ do {
     VoiceSettings.showID = "9"
     expect(VoiceSettings.shows.first?.title == "Notes", "shows are remembered")
 }
+
+// MARK: The one way to change a note
+MainActor.assumeIsolated {
+    let root = work + "/store"
+    try? fm.removeItem(atPath: root)
+    try! fm.createDirectory(atPath: root + "/Work", withIntermediateDirectories: true)
+    let read = { (p: String) in (try? String(contentsOfFile: p, encoding: .utf8)) ?? "" }
+    let note = { (name: String, body: String) -> String in
+        let path = "\(root)/Work/\(name).md"
+        try! Library.write(Library.blank(titled: name) + body, to: path)
+        return path
+    }
+    let plan = note("Plan", "- [ ] call\n\nWords.\n")
+    Change.discard = { try fm.removeItem(at: $0); return nil }
+
+    // The rules themselves.
+    let before = read(plan)
+    let same = try! NoteFile.edit(plan) { _ in 7 }
+    expect(same.result == 7 && same.words.before == same.words.after && read(plan) == before, "nothing changed, nothing written")
+    struct Stop: Error {}
+    expect((try? NoteFile.edit(plan) { $0.append("x"); throw Stop() }) == nil && read(plan) == before, "a change that gives up writes nothing")
+    expect((try? NoteFile.edit(root + "/Work/Gone.md") { $0.append("x") }) == nil && !fm.fileExists(atPath: root + "/Work/Gone.md"), "a missing note isn't made")
+
+    let store = NoteStore(root: root)
+    var saves = 0
+    let editor = store.addEditor { saves += 1 }
+
+    var change = try! store.append(["More."], to: plan)
+    expect(saves == 1 && read(plan).hasSuffix("Words.\n\nMore.\n") && store.pages[plan]?.body.contains("More.") == true, "editors save first, the store reads again: \(read(plan).debugDescription)")
+    _ = try! store.takeBack(change)
+    expect(read(plan) == before, "and it can be undone")
+
+    change = try! store.addTask("write", due: "2026-12-30", to: plan)
+    expect(read(plan).contains("- [ ] write <!-- due: 2026-12-30 -->") && !change.isEmpty, "task added")
+    try! store.toggleStar(plan)
+    expect(store.pages[plan]?.starred == true, "starred")
+    let made = try! store.addNote("New one", in: root + "/Work", text: "Hello.\nThere.")
+    expect(read(made).hasSuffix("\n\nHello.\nThere.\n"), "a new note with words: \(read(made).debugDescription)")
+    let block = try! store.blockID(in: plan, bodyLine: 2)
+    expect(block != nil && read(plan).contains(block!), "block mark written")
+
+    // Files.
+    let source = root + "/a.txt"
+    try! "x".write(toFile: source, atomically: true, encoding: .utf8)
+    change = try! store.attach([URL(fileURLWithPath: source)], to: made, linking: false)
+    expect(read(made).contains("_files/a.txt)") && change.files.count == 1, "attached: \(read(made).debugDescription)")
+
+    // A private note that isn't open: its header may change, its words may not.
+    let diary = note("Diary", "- [x] secret\n")
+    store.reload()
+    try! store.lock(diary, passphrase: "pw")
+    store.lockAgain()
+    let shut = read(diary)
+    expect((try? store.append(["more"], to: diary)) == nil && (try? store.addTask("t", due: nil, to: diary)) == nil
+           && (try? store.attach([URL(fileURLWithPath: source)], to: diary, linking: false)) == nil, "additions refused")
+    expect((try? store.blockID(in: diary, bodyLine: 0)) == nil && read(diary) == shut, "and nothing written")
+    try! store.toggleStar(diary)
+    expect(store.pages[diary]?.starred == true && Vault.isWhole(read(diary)), "a star is still fine")
+
+    // Finished tasks.
+    let one = note("One", "- [ ] open\n\n## Completed\n\nA word.\n\n- [x] done\n")
+    store.reload()
+    let kept = read(one)
+    var cleared = try! store.clearCompleted(on: [one], archive: true, into: root + "/Work")
+    let archive = root + "/Work/Archived Tasks.md"
+    expect(cleared.count == 1 && read(archive).contains("done (from One)") && !read(one).contains("done") && read(one).contains("A word."), "archived: \(read(archive).debugDescription)")
+    _ = try! store.takeBack(cleared.change)
+    expect(read(one) == kept && !fm.fileExists(atPath: archive), "undone, the new archive too")
+
+    try! Library.write(Library.blank(titled: "Archived Tasks"), to: archive)
+    store.reload()
+    try! store.lock(archive, passphrase: "pw")
+    store.lockAgain()
+    expect((try? store.clearCompleted(on: [one], archive: true, into: root + "/Work")) == nil && read(one) == kept,
+           "tasks stay if the archive can't take them")
+
+    try! Data([0xff, 0xfe, 0x00]).write(to: URL(fileURLWithPath: archive))
+    store.reload()
+    expect((try? store.clearCompleted(on: [one], archive: true, into: root + "/Work")) == nil && read(one) == kept
+           && (try? Data(contentsOf: URL(fileURLWithPath: archive)))?.count == 3, "an unreadable archive isn't written over")
+    cleared = try! store.clearCompleted(on: [one], archive: false, into: root + "/Work")
+    expect(cleared.count == 1 && !read(one).contains("done"), "deleting still works")
+    store.removeEditor(editor)
+    UserDefaults.standard.removePersistentDomain(forName: ProcessInfo.processInfo.processName)
+}
+
+print("\(checks) checks, \(failures) failures")
+exit(failures == 0 ? 0 : 1)
