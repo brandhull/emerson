@@ -28,14 +28,21 @@ enum WebPage {
             return p
         }
         // A note with sub-notes becomes a page for each, joined by rows and a
-        // back link, all in the one file.
+        // trail back up, all in the one file.
         if includeSubNotes, let subPage {
             let nodes = Export.tree(page, subPage: subPage)
             if nodes.count > 1 {
                 let rows = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, (title: $0.title, preview: $0.preview)) })
+                let parents = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0.parent) })
                 let sections = nodes.map { node -> String in
-                    let back = node.parent.map { "<a class=\"back\" href=\"#n\($0)\">\u{2039} \(escape(rows[$0]?.title ?? ""))</a>\n" } ?? ""
-                    return "<section class=\"page\" id=\"n\(node.id)\" data-title=\"\(escape(node.title))\">\n" + back
+                    var above: [String] = [], next = node.parent
+                    while let id = next {
+                        above.insert("<a href=\"#n\(id)\">\(escape(rows[id]?.title ?? ""))</a>", at: 0)
+                        next = parents[id] ?? nil
+                    }
+                    let trail = above.isEmpty ? "" : "<nav class=\"trail\">" + (above + ["<span>\(escape(node.title))</span>"])
+                        .joined(separator: "<i>\u{203A}</i>") + "</nav>\n"
+                    return "<section class=\"page\" id=\"n\(node.id)\" data-title=\"\(escape(node.title))\" data-depth=\"\(above.count)\">\n" + trail
                         + blocks(node.markdown, title: node.title, picture: take, rows: rows) + "\n</section>"
                 }
                 return document(title: page.title, content: newTab(sections.joined(separator: "\n"), linksInNewTab) + pageScript + noscript,
@@ -47,7 +54,7 @@ enum WebPage {
         return document(title: page.title, content: newTab(content, linksInNewTab), serif: serif, theme: theme)
     }
 
-    /// Web links open in a new tab if asked (the page's own rows and back links
+    /// Web links open in a new tab if asked (the page's own rows and trail
     /// never carry this mark, so they stay in the page).
     private static func newTab(_ content: String, _ on: Bool) -> String {
         on ? content.replacingOccurrences(of: "rel=\"noopener nofollow\">", with: "target=\"_blank\" rel=\"noopener nofollow\">") : content
@@ -55,9 +62,11 @@ enum WebPage {
 
     /// Shows the page the address names (`#n3`), the first if none.
     static let pageScript = """
-    <script>(function(){function show(){var h=location.hash.slice(1)||"n0",s=document.getElementById(h);
+    <script>(function(){var was=null;function show(){var h=location.hash.slice(1)||"n0",s=document.getElementById(h);
     if(!s||!s.classList.contains("page"))s=document.getElementById("n0");
-    document.querySelectorAll(".page").forEach(function(p){p.classList.toggle("on",p===s)});
+    var d=+s.dataset.depth,way=was===null?"":d<was?"higher":"deeper";was=d;
+    document.querySelectorAll(".page").forEach(function(p){p.classList.remove("deeper","higher");p.classList.toggle("on",p===s)});
+    if(way)s.classList.add(way);
     document.title=s.dataset.title;window.scrollTo(0,0)}
     window.addEventListener("hashchange",show);show()})();</script>
     """
@@ -104,7 +113,7 @@ enum WebPage {
     #mode{position:fixed;top:.7rem;right:.8rem;width:2.2rem;height:2.2rem;border-radius:50%;border:1px solid var(--line);background:var(--bg);color:var(--quiet);font:1.1rem/1 sans-serif;cursor:pointer;padding:0}
     html{background:var(--bg)}
     body{margin:0;font:18px/1.55 var(--font);color:var(--fg);-webkit-text-size-adjust:100%}
-    main{max-width:42rem;margin:0 auto;padding:2.5rem 1.4rem 5rem}
+    main{max-width:42rem;margin:0 auto;padding:2.5rem 1.4rem 5rem;overflow-x:clip}
     h1{font-size:1.9rem;line-height:1.2;margin:0 0 1.4rem;letter-spacing:-.01em}
     h2{font-size:1.45rem;margin:2.2rem 0 .6rem}h3{font-size:1.2rem;margin:1.8rem 0 .5rem}h4{font-size:1.05rem;margin:1.5rem 0 .4rem}
     p{margin:.8rem 0}a{color:var(--link)}
@@ -121,7 +130,11 @@ enum WebPage {
     .video{position:relative;aspect-ratio:16/9;margin:1.2rem 0}.video iframe{position:absolute;inset:0;width:100%;height:100%;border:0;border-radius:10px}
     .missing{color:var(--quiet);font-style:italic}
     .page{display:none}.page.on{display:block}
-    .back{display:inline-block;margin:0 0 1.1rem;color:var(--quiet);text-decoration:none;font-size:.9rem}.back:hover{color:var(--link)}
+    .trail{margin:0 0 1.1rem;color:var(--quiet);font-size:.9rem}.trail a{color:inherit;text-decoration:none}.trail a:hover{color:var(--link)}
+    .trail i{font-style:normal;margin:0 .5rem}.trail span{color:var(--fg)}
+    .page.deeper{animation:deeper .28s ease-out}.page.higher{animation:higher .28s ease-out}
+    @keyframes deeper{from{opacity:0;transform:translateX(3rem)}}@keyframes higher{from{opacity:0;transform:translateX(-3rem)}}
+    @media (prefers-reduced-motion:reduce){.page{animation:none!important}}
     .row{display:flex;gap:1rem;align-items:center;padding:.5rem .6rem;margin:.1rem -.6rem;border-radius:10px;text-decoration:none;color:var(--fg)}.row:hover{background:var(--tint)}
     .thumb{flex:none;width:28px;height:36px;border-radius:4px;background:var(--code);background-image:linear-gradient(var(--quiet),var(--quiet)),linear-gradient(var(--line),var(--line)),linear-gradient(var(--line),var(--line));background-size:14px 2px,20px 2px,16px 2px;background-position:4px 8px,4px 15px,4px 20px;background-repeat:no-repeat}
     .rtext{min-width:0}.rtitle{display:block;font-weight:600;line-height:1.3}.rprev{display:block;color:var(--quiet);font-size:.85rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

@@ -76,6 +76,9 @@ final class NoteStore: ObservableObject {
     /// Notes holding nothing but sub-notes, each with the ones it lists.
     private var listings: [String: Set<String>] = [:]
     private(set) var index = SearchIndex()
+    /// What was last read of each note, by path, so that a reload only reads
+    /// the files that have changed since.
+    private var reads: [String: Read] = [:]
     private var dates: [String: String] = [:]
     private(set) var dueTasks: [DueTask] = []       // open ones, outside templates
     private(set) var dailyDays: Set<String> = []    // days that have a note
@@ -188,17 +191,16 @@ final class NoteStore: ObservableObject {
         let gone = !FileManager.default.fileExists(atPath: root)
         if gone != missing { missing = gone }
         var found: [String: Page] = [:]
-        var listing = scanFolder(root, name: "Notes", folders: [], into: &found)
+        var now: [String: Read] = [:]
+        var listing = scanFolder(root, name: "Notes", folders: [], into: &found, reading: &now)
+        reads = now     // notes that have gone are forgotten
         // Daily notes are reached through Daily Notes, not the folder list.
         if dailyEnabled { listing.folders.removeAll { $0.path == dailyFolder } }
         tree = listing
         folderCounts = Library.folderCounts(of: found.keys, root: root)
         // A private note's tasks stay out of the lists, even while it is open.
         dueTasks = found.values.filter { $0.folders.first != "Templates" && !$0.locked }.flatMap { page in
-            TaskLines.entries(page.body.components(separatedBy: "\n")).compactMap { task in
-                guard !task.done, !task.inCompleted, let due = task.due else { return nil }
-                return DueTask(path: page.path, index: task.index, text: task.text, due: due)
-            }
+            reads[page.path]?.due ?? Self.due(page)
         }
         dailyDays = Set(found.keys.compactMap { dailyDay(of: $0) })
         children = Self.childLists(found)
@@ -408,30 +410,79 @@ final class NoteStore: ObservableObject {
         return values?.isUbiquitousItem == true && values?.ubiquitousItemDownloadingStatus == .notDownloaded
     }
 
-    private func list(_ dir: String) -> (files: [String], dirs: [String]) {
+    /// A file as it stood when read. Any write changes it: a new file takes its
+    /// place, and the time of that can't be put back the way an edit date can.
+    private struct FileStamp: Equatable {
+        var file: UInt64, size: Int64
+        var edited: Int, editedNanos: Int, changed: Int, changedNanos: Int, birth: Int, birthNanos: Int
+
+        var modified: Date { Date(timeIntervalSince1970: Double(edited) + Double(editedNanos) / 1e9) }
+        var born: Date { Date(timeIntervalSince1970: Double(birth) + Double(birthNanos) / 1e9) }
+
+        init(_ s: stat) {
+            file = s.st_ino
+            size = s.st_size
+            (edited, editedNanos) = (s.st_mtimespec.tv_sec, s.st_mtimespec.tv_nsec)
+            (changed, changedNanos) = (s.st_ctimespec.tv_sec, s.st_ctimespec.tv_nsec)
+            (birth, birthNanos) = (s.st_birthtimespec.tv_sec, s.st_birthtimespec.tv_nsec)
+        }
+    }
+
+    /// A note as read from its file, with what is worked out from its words.
+    private struct Read {
+        var stamp: FileStamp
+        var page: Page          // without its place: parent and folders
+        var due: [DueTask]
+        var rows: [String]?     // its sub-notes, if it holds nothing else
+        var date: String?       // a day in its title
+        var edited: String
+    }
+
+    private static func due(_ page: Page) -> [DueTask] {
+        TaskLines.entries(page.body.components(separatedBy: "\n")).compactMap { task in
+            guard !task.done, !task.inCompleted, let due = task.due else { return nil }
+            return DueTask(path: page.path, index: task.index, text: task.text, due: due)
+        }
+    }
+
+    private static func day(in title: String) -> String? {
+        title.range(of: #"\d{4}-\d{2}-\d{2}"#, options: .regularExpression).map { String(title[$0]) }
+    }
+
+    private typealias Listed = (name: String, stamp: FileStamp?)
+
+    private func list(_ dir: String) -> (files: [Listed], dirs: [String]) {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []
-        var files: [String] = [], dirs: [String] = []
+        var files: [Listed] = [], dirs: [String] = []
         for name in names where !name.hasPrefix(".") {
-            var isDir: ObjCBool = false
-            FileManager.default.fileExists(atPath: dir + "/" + name, isDirectory: &isDir)
-            if isDir.boolValue { dirs.append(name) }
-            else if name.hasSuffix(".md"), !(Self.skipsUndownloaded && Self.notDownloaded(dir + "/" + name)) { files.append(name) }
+            let path = dir + "/" + name
+            var info = stat()
+            let there = stat(path, &info) == 0
+            if there, info.st_mode & S_IFMT == S_IFDIR { dirs.append(name); continue }
+            guard name.hasSuffix(".md") else { continue }
+            let stamp = there ? FileStamp(info) : nil
+            // Asking iCloud is slow, and a file unchanged since it was read is here.
+            if Self.skipsUndownloaded, stamp == nil || reads[path]?.stamp != stamp, Self.notDownloaded(path) { continue }
+            files.append((name, stamp))
         }
         return (files, dirs)
     }
 
-    private func scanFolder(_ dir: String, name: String, folders: [String], into found: inout [String: Page]) -> Folder {
+    private func scanFolder(_ dir: String, name: String, folders: [String], into found: inout [String: Page],
+                            reading: inout [String: Read]) -> Folder {
         let (files, dirs) = list(dir)
         var documents: [String] = []
         var pageFolders = Set<String>()
+        let inside = Set(dirs)
         for file in files {
-            let base = String(file.dropLast(3))
-            documents.append(scanPage(dir + "/" + file, parent: nil, folders: folders, into: &found))
-            if dirs.contains(base) { pageFolders.insert(base) }
+            let base = String(file.name.dropLast(3))
+            documents.append(scanPage(dir + "/" + file.name, file.stamp, parent: nil, folders: folders,
+                                      hasSubNotes: inside.contains(base), into: &found, reading: &reading))
+            if inside.contains(base) { pageFolders.insert(base) }
         }
         let subfolders = dirs.filter { !pageFolders.contains($0) && dir + "/" + $0 != Library.bin(root) }
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-            .map { scanFolder(dir + "/" + $0, name: $0, folders: folders + [$0], into: &found) }
+            .map { scanFolder(dir + "/" + $0, name: $0, folders: folders + [$0], into: &found, reading: &reading) }
         Self.limitPins(documents, in: &found)
         documents = order(for: dir, titles: documents.map { found[$0]!.title })
             .sorted(documents, title: { found[$0]!.title }, made: { found[$0]!.created },
@@ -441,7 +492,39 @@ final class NoteStore: ObservableObject {
     }
 
     @discardableResult
-    private func scanPage(_ path: String, parent: String?, folders: [String], into found: inout [String: Page]) -> String {
+    private func scanPage(_ path: String, _ stamp: FileStamp?, parent: String?, folders: [String], hasSubNotes: Bool,
+                          into found: inout [String: Page], reading: inout [String: Read]) -> String {
+        var page: Page
+        if let stamp, let last = reads[path], last.stamp == stamp {
+            page = last.page
+            reading[path] = last
+        } else {
+            let parsed = parse(path, stamp)
+            page = parsed.page
+            // A private note's words depend on whether it is open, so it is read every time.
+            if let stamp, parsed.keep {
+                reading[path] = Read(stamp: stamp, page: page, due: Self.due(page),
+                                     rows: PageMover.onlySubNotes(page.body, of: path),
+                                     date: Self.day(in: page.title), edited: Self.stamp.string(from: page.modified))
+            }
+        }
+        page.parent = parent
+        page.folders = folders
+        found[path] = page
+        guard hasSubNotes else { return path }
+        let subfolder = String(path.dropLast(3))
+        let listed = list(subfolder)
+        let inside = Set(listed.dirs)
+        var subs: [String] = []
+        for file in listed.files {
+            subs.append(scanPage(subfolder + "/" + file.name, file.stamp, parent: path, folders: folders,
+                                 hasSubNotes: inside.contains(String(file.name.dropLast(3))), into: &found, reading: &reading))
+        }
+        Self.limitPins(subs, in: &found)
+        return path
+    }
+
+    private func parse(_ path: String, _ stamp: FileStamp?) -> (page: Page, keep: Bool) {
         let raw = try? String(contentsOfFile: path, encoding: .utf8)
         // A locked note shows no words until it is opened with its passphrase.
         let locked = raw.map(Vault.isLocked) ?? false
@@ -468,22 +551,15 @@ final class NoteStore: ObservableObject {
             if line == "starred: true" { starred = true }
             if line == "pinned: true" { pinned = true }
         }
-        let about = (try? FileManager.default.attributesOfItem(atPath: path)) ?? [:]
-        let modified = about[.modificationDate] as? Date ?? .distantPast
+        let modified = stamp?.modified ?? .distantPast
         // A note saying nothing of when it was made goes by its file.
-        created = created ?? about[.creationDate] as? Date ?? modified
-        found[path] = Page(path: path, title: title, starred: starred, parent: parent,
-                           folders: folders, body: body, modified: modified, created: created!, noteID: noteID,
+        created = created ?? stamp?.born ?? modified
+        var page = Page(path: path, title: title, starred: starred, parent: nil,
+                           folders: [], body: body, modified: modified, created: created!, noteID: noteID,
                            unreadable: read == nil, locked: locked, font: font, 
                            open: opened != nil, wideChoice: wide)
-        found[path]?.pinned = pinned
-        let subfolder = String(path.dropLast(3))
-        var subs: [String] = []
-        for file in list(subfolder).files {
-            subs.append(scanPage(subfolder + "/" + file, parent: path, folders: folders, into: &found))
-        }
-        Self.limitPins(subs, in: &found)
-        return path
+        page.pinned = pinned
+        return (page, read != nil && !locked)
     }
 
     static func split(_ text: String) -> (front: [String], body: String) {
@@ -528,7 +604,8 @@ final class NoteStore: ObservableObject {
     private func sortListings(_ found: [String: Page]) {
         listings = [:]
         for page in found.values {
-            guard let rows = PageMover.onlySubNotes(page.body, of: page.path),
+            let kept = reads[page.path]
+            guard let rows = kept == nil ? PageMover.onlySubNotes(page.body, of: page.path) : kept?.rows,
                   rows.allSatisfy({ found[$0] != nil }) else { continue }
             listings[page.path] = Set(rows)
             let subs = children[page.path] ?? []
@@ -720,11 +797,10 @@ final class NoteStore: ObservableObject {
     /// so repeated sub-pages list the newest week first.
     private func sortKey(_ page: Page, in pages: [String: Page]) -> String {
         for candidate in [page] + ancestors(of: page, in: pages).reversed() {
-            if let range = candidate.title.range(of: #"\d{4}-\d{2}-\d{2}"#, options: .regularExpression) {
-                return String(candidate.title[range])
-            }
+            let kept = reads[candidate.path]
+            if let day = kept == nil ? Self.day(in: candidate.title) : kept?.date { return day }
         }
-        return Self.stamp.string(from: page.modified)
+        return reads[page.path]?.edited ?? Self.stamp.string(from: page.modified)
     }
 
     private static let stamp = ISO8601DateFormatter()

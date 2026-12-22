@@ -62,10 +62,12 @@ enum Library {
     static func folderCounts<S: Sequence>(of paths: S, root: String) -> [String: Int] where S.Element == String {
         var counts: [String: Int] = [:]
         for path in paths {
-            var folder = PageMover.parent(path)
-            while folder.hasPrefix(root + "/") {
-                counts[folder, default: 0] += 1
-                folder = PageMover.parent(folder)
+            // Cut at each "/" below the top: this runs for every note on every reload.
+            var folder = path[...]
+            while let cut = folder.lastIndex(of: "/") {
+                folder = folder[..<cut]
+                guard folder.utf8.count > root.utf8.count, folder.hasPrefix(root) else { break }
+                counts[String(folder), default: 0] += 1
             }
         }
         return counts

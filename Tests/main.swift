@@ -1573,9 +1573,9 @@ expect(webHTML.contains("<ol>") && webHTML.contains("<li>first"), "numbered list
 expect(webHTML.contains("<ul>\n<li>one\n<ul>\n<li>nested") || webHTML.contains("nested"), "nested items")
 expect(webHTML.contains("class=\"callout\"") && webHTML.contains("inside the box"), "callout")
 expect(webHTML.contains("youtube-nocookie.com/embed/aqz-KE-bpKQ"), "video embedded")
-expect(webHTML.contains("Deeper words.") && webHTML.contains("<section class=\"page\" id=\"n1\" data-title=\"Sub\">") && webHTML.contains("<h1>Sub</h1>"), "sub-note on its own page")
+expect(webHTML.contains("Deeper words.") && webHTML.contains("<section class=\"page\" id=\"n1\" data-title=\"Sub\" data-depth=\"1\">") && webHTML.contains("<h1>Sub</h1>"), "sub-note on its own page")
 expect(webHTML.contains("<a class=\"row\" href=\"#n1\">") && webHTML.contains("<span class=\"rtitle\">Sub</span>") && webHTML.contains("<span class=\"rprev\">Deeper words.</span>"), "row links to the sub-note")
-expect(webHTML.contains("<a class=\"back\" href=\"#n0\">") && webHTML.contains("Plans &amp; &lt;ideas&gt;</a>"), "back link names the parent")
+expect(webHTML.contains("<nav class=\"trail\"><a href=\"#n0\">Plans &amp; &lt;ideas&gt;</a><i>\u{203A}</i><span>"), "the trail names the parent")
 expect(!webHTML.contains("@@sub:"), "no markers left")
 let webNew = WebPage.html(webSource, includeSubNotes: true, picture: { _ in nil }, subPage: { $0 == "/n/Plans/Sub.md" ? webSub : nil }, linksInNewTab: true)
 expect(webNew.contains("<a href=\"https://example.com\" target=\"_blank\" rel=\"noopener nofollow\">site</a>") && !webHTML.contains("_blank"), "links in a new tab only when asked")
@@ -1877,6 +1877,57 @@ MainActor.assumeIsolated {
            && (try? Data(contentsOf: URL(fileURLWithPath: archive)))?.count == 3, "an unreadable archive isn't written over")
     cleared = try! store.clearCompleted(on: [one], archive: false, into: root + "/Work")
     expect(cleared.count == 1 && !read(one).contains("done"), "deleting still works")
+
+    // MARK: Only changed files are read again
+    let kept1 = note("Kept", "- [ ] due <!-- due: 2026-12-30 -->\n")
+    store.reload()
+    expect(store.pages[kept1]?.body.contains("due") == true && store.dueTasks.contains { $0.path == kept1 }, "read")
+    store.reload()
+    expect(store.pages[kept1]?.folders == ["Work"] && store.dueTasks.filter { $0.path == kept1 }.count == 1, "kept as it was")
+    // Same length, and the edit date put back as it was.
+    let was = try! fm.attributesOfItem(atPath: kept1)[.modificationDate] as! Date
+    try! Library.write(read(kept1).replacingOccurrences(of: "- [ ] due", with: "- [ ] new"), to: kept1, touching: false)
+    try! fm.setAttributes([.modificationDate: was], ofItemAtPath: kept1)
+    store.reload()
+    expect(store.pages[kept1]?.body.contains("new") == true && store.dueTasks.contains { $0.path == kept1 && $0.text == "new" }, "a same-size, same-date change is seen")
+    let handle = FileHandle(forWritingAtPath: kept1)!
+    let at = (read(kept1) as NSString).range(of: "new").location
+    handle.seek(toFileOffset: UInt64(at)); handle.write(Data("old".utf8)); handle.closeFile()
+    try! fm.setAttributes([.modificationDate: was], ofItemAtPath: kept1)
+    store.reload()
+    expect(store.pages[kept1]?.body.contains("old") == true, "so is one written into the same file")
+    // Moved, gone and back again.
+    try! fm.createDirectory(atPath: root + "/Home", withIntermediateDirectories: true)
+    try! fm.moveItem(atPath: kept1, toPath: root + "/Home/Kept.md")
+    store.reload()
+    expect(store.pages[kept1] == nil && store.pages[root + "/Home/Kept.md"]?.folders == ["Home"]
+           && store.dueTasks.map(\.path).filter { $0.hasSuffix("Kept.md") } == [root + "/Home/Kept.md"], "moved")
+    try! fm.removeItem(atPath: root + "/Home/Kept.md")
+    store.reload()
+    expect(!store.pages.keys.contains { $0.hasSuffix("Kept.md") } && !store.dueTasks.contains { $0.path.hasSuffix("Kept.md") }, "gone")
+    // A pin over the limit comes back when another is let go.
+    let pins = ["P1", "P2", "P3"].map { note($0, "") }
+    for p in pins { try! NoteFile.edit(p, touching: false) { $0.insert("pinned: true", at: 1) } }
+    store.reload()
+    expect(pins.map { store.pages[$0]?.pinned } == [true, true, false], "two pins")
+    try! fm.removeItem(atPath: pins[0])
+    store.reload()
+    expect(store.pages[pins[2]]?.pinned == true, "the third counts again, unread as it is")
+    // A sub-note added under a note that didn't change.
+    let parent = note("Parent", "[Child](Parent/Child.md)\n")
+    store.reload()
+    try! fm.createDirectory(atPath: root + "/Work/Parent", withIntermediateDirectories: true)
+    try! Library.write(Library.blank(titled: "Child"), to: root + "/Work/Parent/Child.md")
+    store.reload()
+    expect(store.subPages(of: parent).map(\.title) == ["Child"] && store.listedSubNotes(of: parent)?.count == 1, "sub-note found")
+    try! fm.removeItem(atPath: root + "/Work/Parent/Child.md")
+    store.reload()
+    expect(store.subPages(of: parent).isEmpty && store.listedSubNotes(of: parent) == nil, "and lost")
+    // A private note opens and shuts without its file changing.
+    try! store.unlock(diary, passphrase: "pw")
+    expect(store.pages[diary]?.body.contains("secret") == true, "opened")
+    store.lockAgain()
+    expect(store.pages[diary]?.body.contains("secret") == false, "shut again")
     store.removeEditor(editor)
     UserDefaults.standard.removePersistentDomain(forName: ProcessInfo.processInfo.processName)
 }
