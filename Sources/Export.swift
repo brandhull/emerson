@@ -71,8 +71,8 @@ enum Export {
                     : ["[Picture: \(picture.name)]"]
                 continue
             }
-            // Web and mail links stay; the rest keep only their words.
-            kept.append(bare.replacingOccurrences(of: #"\[((?:\\.|[^\]\\\n])*)\]\((?!https?:|mailto:)[^)\n]*\)"#,
+            // Links with a kind of address stay; the rest keep only their words.
+            kept.append(bare.replacingOccurrences(of: #"\[((?:\\.|[^\]\\\n])*)\]\((?!"# + outside + #")[^)\n]*\)"#,
                                                   with: "$1", options: .regularExpression))
         }
         // Nor should the note end on a line that only led to its sub-pages.
@@ -84,6 +84,10 @@ enum Export {
             .trimmingCharacters(in: .newlines)
         return (text, subs)
     }
+
+    /// How an address that means something outside the notes starts: web, mail,
+    /// another app's. Not one that could run code, or name a file on this device.
+    static let outside = "(?!(?i:javascript|data|vbscript|file|blob):)[A-Za-z][A-Za-z0-9+.-]+:"
 
     /// One note of a tree: its own words, with a marker line (`@@sub:3@@`) where
     /// each sub-note row sat, for a web page that keeps each note on its own page.
@@ -113,7 +117,9 @@ enum Export {
                 return "@@sub:\(ids[path]!)@@"
             }
             let words = plainText(text.components(separatedBy: "\n").filter { !$0.hasPrefix("@@sub:") && !$0.hasPrefix("![") }
-                .joined(separator: "\n"))
+                .joined(separator: "\n")
+                // A preview is for reading, so links show only their words.
+                .replacingOccurrences(of: #"\[((?:\\.|[^\]\\\n])*)\]\([^)\n]*\)"#, with: "$1", options: .regularExpression))
                 .components(separatedBy: "\n").first { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? ""
             nodes[id]?.markdown = (text.isEmpty ? "" : text)
             nodes[id]?.preview = words.count > 110 ? String(words.prefix(110)) + "…" : words

@@ -70,6 +70,15 @@ enum WebPage {
     document.title=s.dataset.title;window.scrollTo(0,0)}
     window.addEventListener("hashchange",show);show()})();</script>
     """
+    /// Clicking a browser's own address copies it, and says so.
+    static let copyScript = """
+    <script>document.addEventListener("click",function(e){var a=e.target.closest("a.copy");if(!a)return;e.preventDefault();
+    var u=a.getAttribute("href"),n=document.getElementById("copied")||document.body.appendChild(document.createElement("div"));n.id="copied";
+    function say(t){n.textContent=t;n.className="on";clearTimeout(n.t);n.t=setTimeout(function(){n.className=""},3500)}
+    function old(){var f=document.body.appendChild(document.createElement("textarea"));f.value=u;f.select();var ok=document.execCommand("copy");f.remove();
+    say(ok?"Address copied. Paste it into the address bar.":u)}
+    if(navigator.clipboard)navigator.clipboard.writeText(u).then(function(){say("Address copied. Paste it into the address bar.")},old);else old()});</script>
+    """
     /// Without scripts every page shows, one after another.
     static let noscript = "<noscript><style>.page{display:block!important;margin-bottom:3rem}</style></noscript>"
 
@@ -100,7 +109,7 @@ enum WebPage {
         <title>\(escape(title))</title>
         <style>\(style)\(serif ? ":root{--font:\(serifStack)}" : "")</style>\(toggle(theme))</head>
         <body><button id="mode" aria-label="Light or dark"></button><main>
-        \(content)
+        \(content)\(content.contains("<a class=\"copy\"") ? "\n" + copyScript : "")
         </main></body></html>
         """
     }
@@ -130,6 +139,7 @@ enum WebPage {
     .video{position:relative;aspect-ratio:16/9;margin:1.2rem 0}.video iframe{position:absolute;inset:0;width:100%;height:100%;border:0;border-radius:10px}
     .missing{color:var(--quiet);font-style:italic}
     .page{display:none}.page.on{display:block}
+    #copied{position:fixed;left:50%;bottom:1.5rem;transform:translateX(-50%);max-width:90vw;box-sizing:border-box;padding:.6rem 1rem;border-radius:10px;background:var(--fg);color:var(--bg);font-size:.9rem;opacity:0;pointer-events:none;transition:opacity .2s;overflow-wrap:anywhere}#copied.on{opacity:1}
     .trail{margin:0 0 1.1rem;color:var(--quiet);font-size:.9rem}.trail a{color:inherit;text-decoration:none}.trail a:hover{color:var(--link)}
     .trail i{font-style:normal;margin:0 .5rem}.trail span{color:var(--fg)}
     .page.deeper{animation:deeper .28s ease-out}.page.higher{animation:higher .28s ease-out}
@@ -264,7 +274,10 @@ enum WebPage {
         func swap(_ pattern: String, _ template: String) {
             s = s.replacingOccurrences(of: pattern, with: template, options: .regularExpression)
         }
-        swap(#"\[((?:\\.|[^\]\\\n])*)\]\(((?:https?:|mailto:)[^)\s]*)\)"#, "<a href=\"$2\" rel=\"noopener nofollow\">$1</a>")
+        // A browser won't follow a page into its own screens or extensions, so
+        // those copy their address instead (see `copyScript`).
+        swap(#"\[((?:\\.|[^\]\\\n])*)\]\(((?i:chrome|chrome-extension|edge|brave|about):[^)\s]*)\)"#, "<a class=\"copy\" href=\"$2\">$1</a>")
+        swap(#"\[((?:\\.|[^\]\\\n])*)\]\(("# + Export.outside + #"[^)\s]*)\)"#, "<a href=\"$2\" rel=\"noopener nofollow\">$1</a>")
         swap(#"(\*\*|__)(?=\S)(.+?)(?<=\S)\1"#, "<strong>$2</strong>")
         swap(#"~~(?=\S)(.+?)(?<=\S)~~"#, "<s>$1</s>")
         swap(#"(?<![\*\w\\])\*(?=[^\s\*])(.+?)(?<=[^\s\*\\])\*(?![\*\w])"#, "<em>$1</em>")

@@ -1932,5 +1932,19 @@ MainActor.assumeIsolated {
     UserDefaults.standard.removePersistentDomain(forName: ProcessInfo.processInfo.processName)
 }
 
+// Saved pages: previews show words only, and other kinds of address are links.
+do {
+    let top = Export.Source(path: "/n/Links.md", title: "Links", body: "[Work](Links/Work.md)")
+    let sub = Export.Source(path: "/n/Links/Work.md", title: "Work", body: "[Gmail](https://mail.example.com/a) | [More](https://b.example.com)\n\n[Vault](chrome-extension://abc/index.html#/x)\n\n[Call](tel:123) and [run](javascript:alert) and [local](file:///Users/x/a.txt)")
+    let html = WebPage.html(top, includeSubNotes: true, picture: { _ in nil }, subPage: { $0 == sub.path ? sub : nil })
+    expect(html.contains("<span class=\"rprev\">Gmail | More</span>"), "preview without addresses")
+    expect(html.contains("<a class=\"copy\" href=\"chrome-extension://abc/index.html#/x\">Vault</a>") && html.contains("closest(\"a.copy\")"), "extension address copies")
+    expect(html.contains("<a href=\"tel:123\""), "another app's link")
+    expect(!html.contains("javascript:alert") && !html.contains("file:///"), "code and local files left out")
+    let plain = WebPage.html(sub, includeSubNotes: false, picture: { _ in nil }, subPage: nil)
+    expect(plain.contains("class=\"copy\""), "without sub-notes too")
+    expect(!WebPage.html(top, includeSubNotes: false, picture: { _ in nil }, subPage: nil).contains("a.copy\")"), "no script without one")
+}
+
 print("\(checks) checks, \(failures) failures")
 exit(failures == 0 ? 0 : 1)
