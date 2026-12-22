@@ -9,6 +9,8 @@ struct CaptureView: View {
     @ObservedObject var model: CaptureModel
     let close: () -> Void
     let save: () -> Void
+    /// The height the panel's window should be.
+    let resized: (CGSize) -> Void
 
     private enum Field { case text, due, title, query }
     @FocusState private var focus: Field?
@@ -39,6 +41,11 @@ struct CaptureView: View {
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(palette.panel))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
         .padding(8)
+        // The window is sized from here. Letting SwiftUI size it itself
+        // (`sizingOptions`) looped in layout until the app crashed.
+        .fixedSize(horizontal: false, vertical: true)
+        .onGeometryChange(for: CGSize.self, of: { $0.size }, action: resized)
+        .frame(maxHeight: .infinity, alignment: .top)
         .onChange(of: model.opened) { focusText() }
         .onAppear { focusText() }
         .onChange(of: model.text) { model.error = nil }

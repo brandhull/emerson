@@ -355,11 +355,12 @@ final class QuickCapture: NSObject, NSMenuDelegate {
         model.reset(mode)
         if panel == nil {
             let view = CaptureView(model: model, close: { [weak self] in self?.close() },
-                                   save: { [weak self] in self?.save() })
+                                   save: { [weak self] in self?.save() },
+                                   resized: { [weak self] in self?.resize($0) })
                 .environmentObject(store)
                 .environmentObject(look)
             let hosting = NSHostingController(rootView: view)
-            hosting.sizingOptions = [.preferredContentSize]
+            hosting.sizingOptions = []
             let p = CapturePanel(contentViewController: hosting)
             p.styleMask = [.borderless, .nonactivatingPanel]
             p.isOpaque = false
@@ -370,6 +371,7 @@ final class QuickCapture: NSObject, NSMenuDelegate {
             p.hidesOnDeactivate = false
             p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             p.onCancel = { [weak self] in self?.close() }
+            p.setContentSize(hosting.view.fittingSize)
             panel = p
         }
         guard let panel else { return }
@@ -383,6 +385,18 @@ final class QuickCapture: NSObject, NSMenuDelegate {
         panel.makeKeyAndOrderFront(nil)
         stopWatchingClicks()
         watchClicks()
+    }
+
+    /// Makes the panel fit its contents, its top edge staying put. A turn
+    /// later, so the window isn't changed in the middle of a layout.
+    private func resize(_ size: CGSize) {
+        DispatchQueue.main.async { [weak self] in
+            guard let panel = self?.panel, panel.frame.size != size else { return }
+            var frame = panel.frame
+            frame.origin.y += frame.height - size.height
+            frame.size = size
+            panel.setFrame(frame, display: true)
+        }
     }
 
     private func close() {
@@ -553,7 +567,7 @@ final class QuickCapture: NSObject, NSMenuDelegate {
         toast?.orderOut(nil)
         let view = CaptureToast(message: message, error: error).environmentObject(look)
         let hosting = NSHostingController(rootView: view)
-        hosting.sizingOptions = [.preferredContentSize]
+        hosting.sizingOptions = []
         let p = NSPanel(contentViewController: hosting)
         p.styleMask = [.borderless, .nonactivatingPanel]
         p.isOpaque = false
@@ -562,7 +576,7 @@ final class QuickCapture: NSObject, NSMenuDelegate {
         p.level = .floating
         p.ignoresMouseEvents = true
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        p.layoutIfNeeded()
+        p.setContentSize(hosting.sizeThatFits(in: NSSize(width: 900, height: 400)))
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
         if let area = screen?.visibleFrame {
@@ -596,5 +610,6 @@ struct CaptureToast: View {
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(palette.panel))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
         .padding(10)
+        .fixedSize()
     }
 }
