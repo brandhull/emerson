@@ -122,7 +122,7 @@ enum WebPage {
     #mode{position:fixed;top:.7rem;right:.8rem;width:2.2rem;height:2.2rem;border-radius:50%;border:1px solid var(--line);background:var(--bg);color:var(--quiet);font:1.1rem/1 sans-serif;cursor:pointer;padding:0}
     html{background:var(--bg)}
     body{margin:0;font:18px/1.55 var(--font);color:var(--fg);-webkit-text-size-adjust:100%}
-    main{max-width:42rem;margin:0 auto;padding:2.5rem 1.4rem 5rem;overflow-x:clip}
+    main{max-width:42rem;margin:0 auto;padding:calc(2.5rem + 50px) 1.4rem 5rem;overflow-x:clip}
     h1{font-size:1.9rem;line-height:1.2;margin:0 0 1.4rem;letter-spacing:-.01em}
     h2{font-size:1.45rem;margin:2.2rem 0 .6rem}h3{font-size:1.2rem;margin:1.8rem 0 .5rem}h4{font-size:1.05rem;margin:1.5rem 0 .4rem}
     p{margin:.8rem 0}a{color:var(--link)}
