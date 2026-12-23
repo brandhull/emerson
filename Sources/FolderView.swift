@@ -68,7 +68,8 @@ struct NoteList<First: View>: View {
     /// Too narrow for two columns of dates, they stack in one.
     @State private var narrow = false
 
-    private static var column: CGFloat { 86 }
+    /// Wide enough for a date at the chosen text size.
+    private var column: CGFloat { (palette.size * 6).rounded() }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -81,7 +82,7 @@ struct NoteList<First: View>: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(GeometryReader { area in
-            Color.clear.onChange(of: area.size.width, initial: true) { _, width in narrow = width < 500 }
+            Color.clear.onChange(of: area.size.width, initial: true) { _, width in narrow = width < 328 + 2 * column }
         })
     }
 
@@ -91,12 +92,12 @@ struct NoteList<First: View>: View {
         return HStack(spacing: 12) {
             Spacer(minLength: 0)
             if !notes.isEmpty {
-                ForEach([NoteOrder.Dating.created, .modified], id: \.self) { column in
-                    DateHeading(column: column, order: order, palette: palette) {
-                        store.chooseDating(column, in: key)
+                ForEach([NoteOrder.Dating.created, .modified], id: \.self) { dating in
+                    DateHeading(column: dating, order: order, palette: palette) {
+                        store.chooseDating(dating, in: key)
                     }
                     // Narrow, the dates stack and the names just sit together.
-                    .frame(width: narrow ? nil : Self.column, alignment: .trailing)
+                    .frame(width: narrow ? nil : column, alignment: .trailing)
                 }
             }
         }
@@ -130,9 +131,9 @@ struct NoteList<First: View>: View {
                 .fixedSize()
             } else {
                 HStack(spacing: 12) {
-                    Text(made).frame(width: Self.column, alignment: .trailing)
+                    Text(made).frame(width: column, alignment: .trailing)
                         .accessibilityLabel("Created \(made)")
-                    Text(edited).frame(width: Self.column, alignment: .trailing)
+                    Text(edited).frame(width: column, alignment: .trailing)
                         .accessibilityLabel("Modified \(edited)")
                 }
             }
