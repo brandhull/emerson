@@ -160,7 +160,7 @@ final class QuickCapture: NSObject, NSMenuDelegate {
     static let shared = QuickCapture()
 
     private var store: NoteStore?
-    private var look: Look?
+    private(set) var look: Look?
     private let model = CaptureModel()
     private var panel: CapturePanel?
     private var item: NSStatusItem?

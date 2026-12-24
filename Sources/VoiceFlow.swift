@@ -63,16 +63,15 @@ final class VoiceFlow: ObservableObject {
         var written: String?
         do {
             guard await VoiceTranscriber.requestAuthorization() else { throw VoiceError.permissionDenied }
-            let transcript = try await VoiceTranscriber.transcribe(audio) { [weak self] in self?.stage = .working($0) }
+            let heard = try await VoiceTranscriber.transcribe(audio) { [weak self] in self?.stage = .working($0) }
+            let transcript = VoiceNote.removeFillers(heard)
 
             stage = .working("Choosing a title…")
-            let title = await VoiceSummarizer.title(transcript) ?? VoiceNote.defaultTitle(when)
+            let title = await VoiceSummarizer.title(transcript)
+                ?? VoiceNote.openingTitle(transcript) ?? VoiceNote.defaultTitle(when)
 
-            var summary: String?
-            if VoiceNote.wantsSummary(duration: duration, minutes: VoiceSettings.summaryMinutes) {
-                stage = .working("Summarizing…")
-                summary = await VoiceSummarizer.summarize(transcript)
-            }
+            stage = .working("Cleaning up…")
+            let writeUp = await VoiceSummarizer.cleanUp(transcript, instructions: VoiceSettings.cleanInstructions)
             var items: [String] = []
             if VoiceSettings.actionItems {
                 stage = .working("Finding action items…")
@@ -81,7 +80,8 @@ final class VoiceFlow: ObservableObject {
 
             stage = .working("Writing the note…")
             let folder = store.root + "/" + VoiceSettings.folder
-            let body = VoiceNote.body(recordedAt: when, duration: duration, summary: summary, transcript: transcript, actionItems: items)
+            let body = VoiceNote.body(recordedAt: when, duration: duration, writeUp: writeUp, transcript: transcript,
+                                      keepTranscript: VoiceSettings.keepTranscript, actionItems: items)
             let path = try store.addNote(title, in: folder, text: body)
             written = path
             let name = store.pages[path]?.title ?? title
@@ -89,7 +89,7 @@ final class VoiceFlow: ObservableObject {
             if send {
                 var waiting = queue.load()
                 waiting.append(PendingUpload(id: UUID().uuidString, audio: audio.lastPathComponent, title: name,
-                                             summary: VoiceNote.episodeSummary(summary: summary, transcript: transcript),
+                                             summary: VoiceNote.episodeSummary(summary: writeUp, transcript: transcript),
                                              showID: show, publish: VoiceSettings.publishNow,
                                              noteID: store.pages[path]?.noteID, error: nil))
                 try queue.save(waiting)

@@ -19,6 +19,8 @@ final class VoiceRecorder: NSObject, ObservableObject {
     /// Called when the time limit is reached, or a call or alarm takes the
     /// microphone; the owner stops and keeps what was recorded.
     var onLimit: (() -> Void)?
+    /// The microphone being recorded from (Mac only).
+    @Published private(set) var inputName = ""
 
     private(set) var fileURL: URL?
     /// Seconds recorded before the current stretch; paused time isn't counted.
@@ -62,6 +64,7 @@ final class VoiceRecorder: NSObject, ObservableObject {
         }
         #else
         let id = try Self.defaultInputDevice()
+        inputName = Self.name(of: id) ?? "Default microphone"
         let writer = VoiceMacWriter(fileURL: url, sampleRate: Self.sampleRate(of: id) ?? 48000)
         var proc: AudioDeviceIOProcID?
         let made = AudioDeviceCreateIOProcIDWithBlock(&proc, id, nil) { _, input, _, _, _ in writer.consume(input) }
@@ -180,6 +183,16 @@ final class VoiceRecorder: NSObject, ObservableObject {
         let status = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &id)
         guard status == noErr, id != 0 else { throw VoiceError.couldNotRecord("no microphone was found") }
         return id
+    }
+
+    private static func name(of id: AudioDeviceID) -> String? {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioObjectPropertyName,
+                                                 mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        var name: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, &name) == noErr else { return nil }
+        return name?.takeRetainedValue() as String?
     }
 
     private static func sampleRate(of id: AudioDeviceID) -> Double? {

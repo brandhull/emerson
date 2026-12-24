@@ -17,10 +17,18 @@ enum VoiceSettings {
         get { clean(defaults.string(forKey: "voiceFolder")) ?? "Voicenotes" }
         set { defaults.set(newValue, forKey: "voiceFolder") }
     }
-    /// A recording longer than this many minutes gets a summary above its transcript.
-    static var summaryMinutes: Int {
-        get { defaults.object(forKey: "voiceSummaryMinutes") as? Int ?? 2 }
-        set { defaults.set(max(0, newValue), forKey: "voiceSummaryMinutes") }
+    /// How to write up what was said; the standard wording until changed.
+    static var cleanInstructions: String {
+        get {
+            let mine = defaults.string(forKey: "voiceCleanInstructions") ?? ""
+            return mine.isEmpty ? VoiceNote.standardInstructions : mine
+        }
+        set { defaults.set(newValue == VoiceNote.standardInstructions ? "" : newValue, forKey: "voiceCleanInstructions") }
+    }
+    /// Off: the note holds the cleaned-up writing only.
+    static var keepTranscript: Bool {
+        get { defaults.bool(forKey: "voiceKeepTranscript") }
+        set { defaults.set(newValue, forKey: "voiceKeepTranscript") }
     }
     /// Off by default: every action item becomes an open task in Emerson.
     static var actionItems: Bool {
@@ -88,31 +96,69 @@ enum VoiceKeychain {
 
 // MARK: The note
 
-/// What a voice note says: a line with the date and length, the summary if
-/// there is one, action items if asked for, then the transcript.
+/// What a voice note says: a line with the date and length, what was said
+/// written up cleanly, action items if asked for, and the transcript if kept
+/// (or if it couldn't be written up).
 enum VoiceNote {
     /// Longest a recording can be, in seconds.
     static let longest: TimeInterval = 300
     /// The countdown turns red from here.
     static let warnAt: TimeInterval = 270
 
+    /// A title from the first words said, for when the model gives none; nil
+    /// if there's too little to go on.
+    static func openingTitle(_ transcript: String, words: Int = 7) -> String? {
+        let first = transcript.split(whereSeparator: { ".!?\n".contains($0) }).first.map(String.init) ?? ""
+        let taken = first.split(whereSeparator: \.isWhitespace).prefix(words).joined(separator: " ")
+            .trimmingCharacters(in: CharacterSet(charactersIn: " ,;:-\"'“”‘’"))
+        guard taken.count > 3 else { return nil }
+        return taken.prefix(1).uppercased() + taken.dropFirst()
+    }
+
     static func defaultTitle(_ date: Date) -> String {
         "Voicenote, " + date.formatted(date: .abbreviated, time: .shortened)
     }
 
-    /// Whether a recording this long gets a summary.
-    static func wantsSummary(duration: TimeInterval, minutes: Int) -> Bool {
-        minutes > 0 && duration > Double(minutes * 60)
+    static let standardInstructions = "Remove filler words, false starts and repetition. Tighten rambling into short, clear sentences and paragraphs. Use a bulleted list where I'm listing things. Keep every point I made."
+
+    /// The "um"s and "uh"s taken out, with the commas that went with them.
+    static func removeFillers(_ text: String) -> String {
+        var out = text
+        func replace(_ pattern: String, _ with: String) {
+            out = out.replacingOccurrences(of: pattern, with: with, options: .regularExpression)
+        }
+        // Not part of a longer word, so "um" goes and "umbrella" and "uh-huh" stay.
+        let filler = "(?<![\\w'’-])(?:u+m+|u+h+m*|erm+|er|a+h+|h+m+)(?![\\w'’-])"
+        // One that is a whole sentence goes with its full stop.
+        replace("(?i)(?<=^|[.!?] )" + filler + "[.!?] *", "")
+        replace("(?i)" + filler + ",?", "")
+        replace(" {2,}", " ")
+        replace(" +([,.!?])", "$1")
+        replace(",([.!?,])", "$1")
+        replace("(?m)^[ ,.]+", "")
+        out = out.trimmingCharacters(in: .whitespaces)
+        // A sentence that opened with one starts with a capital again.
+        var letters = Array(out)
+        var opens = true
+        for i in letters.indices {
+            if opens, letters[i].isLetter {
+                letters[i] = Character(letters[i].uppercased())
+                opens = false
+            } else if ".!?".contains(letters[i]), i + 1 < letters.count, letters[i + 1].isWhitespace {
+                opens = true
+            }
+        }
+        return String(letters)
     }
 
-    static func body(recordedAt: Date, duration: TimeInterval, summary: String?, transcript: String,
-                     actionItems: [String] = []) -> String {
+    static func body(recordedAt: Date, duration: TimeInterval, writeUp: String?, transcript: String,
+                     keepTranscript: Bool = false, actionItems: [String] = []) -> String {
         var parts = ["Recorded \(recordedAt.formatted(date: .abbreviated, time: .shortened)) · \(clock(duration))"]
-        if let summary, !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            parts.append(paragraphs(summary))
-        }
+        let clean = writeUp?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        // Writing with lines of its own (a list, say) is left as it came.
+        if !clean.isEmpty { parts.append(clean.contains("\n") ? clean : paragraphs(clean)) }
         if let section = actionItemsSection(actionItems) { parts.append(section) }
-        parts.append("## Transcript\n\n" + paragraphs(transcript))
+        if clean.isEmpty || keepTranscript { parts.append("## Transcript\n\n" + paragraphs(transcript)) }
         return parts.joined(separator: "\n\n")
     }
 

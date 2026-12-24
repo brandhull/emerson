@@ -1750,23 +1750,33 @@ do {
 // Voicenotes: the note's layout, the 5-minute limit, the upload queue and Transistor's form.
 do {
     let when = Date(timeIntervalSince1970: 1_800_000_000)
-    let body = VoiceNote.body(recordedAt: when, duration: 125, summary: "A short summary.", transcript: "One. Two. Three. Four. Five. Six.")
+    let body = VoiceNote.body(recordedAt: when, duration: 125, writeUp: "A short summary.", transcript: "One. Two. Three. Four. Five. Six.", keepTranscript: true)
     let lines = split(body)
     expect(lines[0].hasPrefix("Recorded ") && lines[0].hasSuffix("· 2:05"), "the first line has the date and length")
     expect(lines.contains("A short summary.") && lines.contains("## Transcript"), "summary and transcript headings")
     expect(lines.firstIndex(of: "A short summary.")! < lines.firstIndex(of: "## Transcript")!, "the summary comes before the transcript")
     expect(!body.contains("Action items"), "no action items unless asked")
-    expect(VoiceNote.body(recordedAt: when, duration: 5, summary: nil, transcript: "Hi there.").contains("## Transcript\n\nHi there."), "a short note is the transcript alone")
-    let withItems = VoiceNote.body(recordedAt: when, duration: 5, summary: nil, transcript: "x", actionItems: ["- Call Sam", "call sam", "Pay <!-- due: 2026-01-01 --> rent", ""])
+    expect(VoiceNote.body(recordedAt: when, duration: 5, writeUp: nil, transcript: "Hi there.").contains("## Transcript\n\nHi there."), "with no write-up, the transcript is kept")
+    let withItems = VoiceNote.body(recordedAt: when, duration: 5, writeUp: nil, transcript: "x", actionItems: ["- Call Sam", "call sam", "Pay <!-- due: 2026-01-01 --> rent", ""])
     expect(withItems.contains("- [ ] Call Sam") && !withItems.contains("- [ ] call sam"), "action items become open tasks, repeats dropped")
     expect(withItems.contains("- [ ] Pay  due: 2026-01-01  rent") || withItems.contains("- [ ] Pay"), "comment marks are stripped from action items")
     expect(!withItems.contains("<!--"), "no comment marks survive")
     expect(VoiceNote.clock(300) == "5:00" && VoiceNote.clock(61) == "1:01" && VoiceNote.clock(0) == "0:00", "clock")
     expect(VoiceNote.longest == 300 && VoiceNote.warnAt < VoiceNote.longest, "five minutes at most")
-    expect(!VoiceNote.wantsSummary(duration: 120, minutes: 2) && VoiceNote.wantsSummary(duration: 121, minutes: 2), "summary only past the threshold")
-    expect(!VoiceNote.wantsSummary(duration: 290, minutes: 0), "threshold 0 means never")
+    let written = VoiceNote.body(recordedAt: when, duration: 5, writeUp: "Buy:\n- milk\n- eggs", transcript: "um buy milk and eggs")
+    expect(written.hasSuffix("Buy:\n- milk\n- eggs") && !written.contains("Transcript"), "the write-up replaces the transcript, lists and all")
+    for (said, want) in [("Um, so we, uh, should go.", "So we, should go."),
+                         ("We should go, um. Uh, tomorrow works.", "We should go. Tomorrow works."),
+                         ("Done. Hmm. Next one is, erm, ready", "Done. Next one is, ready"),
+                         ("The umbrella, uh-huh, to err is human", "The umbrella, uh-huh, to err is human"),
+                         ("uhm the plan", "The plan")] {
+        let got = VoiceNote.removeFillers(said)
+        expect(got == want, "fillers removed: \(said) -> \(got)")
+    }
     expect(VoiceNote.episodeSummary(summary: nil, transcript: String(repeating: "word ", count: 200)).count <= 400, "episode summary is short")
     expect(VoiceNote.episodeSummary(summary: "Sum", transcript: "long text") == "Sum", "the summary is used when there is one")
+    expect(VoiceNote.openingTitle("So the garage shelves need to go up on Saturday, I think. More.") == "So the garage shelves need to go", "a title from the first words")
+    expect(VoiceNote.openingTitle("call Dave. Then rest.") == "Call Dave" && VoiceNote.openingTitle("Ok.") == nil, "short openings")
     expect(VoiceNote.listenLine("https://share.transistor.fm/s/abc") == "[Listen on Transistor](https://share.transistor.fm/s/abc)", "listen line")
     let paragraphs = VoiceNote.paragraphs((1...9).map { "Sentence \($0)." }.joined(separator: " "))
     expect(paragraphs.components(separatedBy: "\n\n").count == 3, "a long run splits every four sentences")
@@ -1786,7 +1796,7 @@ do {
 
     let suite = UserDefaults(suiteName: "voice-check-\(UUID().uuidString)")!
     VoiceSettings.defaults = suite
-    expect(VoiceSettings.folder == "Voicenotes" && VoiceSettings.summaryMinutes == 2 && !VoiceSettings.actionItems && !VoiceSettings.publishNow, "the usual voice settings")
+    expect(VoiceSettings.folder == "Voicenotes" && !VoiceSettings.keepTranscript && VoiceSettings.cleanInstructions == VoiceNote.standardInstructions && !VoiceSettings.actionItems && !VoiceSettings.publishNow, "the usual voice settings")
     VoiceSettings.folder = " /Calls/ "
     expect(VoiceSettings.folder == "Calls", "the folder name is trimmed")
     VoiceSettings.folder = "  "

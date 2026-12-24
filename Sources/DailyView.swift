@@ -31,7 +31,7 @@ struct DailyView: View {
                         DayRow(day: focus, today: today, focused: true, palette: palette, dashboard: true) {}
                             .padding(.top, 14)
                             .id(focus)
-                        // Wide, what is overdue, coming up and recent sits under the day,
+                        // Wide, what is overdue and coming up sits under the day,
                         // and the month keeps the side column to itself.
                         if wide {
                             DailyAround(focus: focus, palette: palette) { go($0) }.padding(.top, 36)
@@ -361,8 +361,8 @@ private struct DailyRail: View {
     }
 }
 
-/// Under the day: what is overdue and coming up, what was worked on lately,
-/// and what is waiting in the Inbox.
+/// Under the day: what is overdue and coming up, and what is waiting in the
+/// Inbox.
 private struct DailyAround: View {
     @EnvironmentObject var store: NoteStore
     @EnvironmentObject var window: WindowModel
@@ -376,9 +376,6 @@ private struct DailyAround: View {
         let late = focus == today ? [] : store.dueTasks.filter { $0.due < today }.sorted { $0.due < $1.due }
         let soon = store.dueTasks.filter { $0.due > today && $0.due <= Day.adding(7, to: today) }
             .sorted { ($0.due, $0.path, $0.index) < ($1.due, $1.path, $1.index) }
-        let recent = store.pages.values
-            .filter { $0.parent == nil && store.dailyDay(of: $0.path) == nil && !store.isTemplate($0.path) && !$0.unreadable }
-            .sorted { $0.modified > $1.modified }.prefix(6)
         let inbox = store.pages.values.filter { $0.path.hasPrefix(store.root + "/Inbox/") && $0.parent == nil }.count
         VStack(alignment: .leading, spacing: 22) {
             if !late.isEmpty {
@@ -391,21 +388,6 @@ private struct DailyAround: View {
                 section("Coming Up", count: soon.count) {
                     ForEach(soon.prefix(6)) { taskRow($0, today: today) }
                     more(soon.count - 6)
-                }
-            }
-            if !recent.isEmpty {
-                section("Recent Notes", count: nil) {
-                    ForEach(Array(recent), id: \.path) { page in
-                        Button { window.openFromClick(page.path) } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "doc.text").font(.system(size: palette.size - 2)).foregroundStyle(palette.secondary)
-                                Text(page.title).lineLimit(1).font(.system(size: palette.size)).foregroundStyle(palette.text)
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.vertical, 3).contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
                 }
             }
             if inbox > 0 {

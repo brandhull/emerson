@@ -75,12 +75,25 @@ enum VoiceSummarizer {
         return false
     }
 
-    /// A short plain-prose summary, or nil where the model isn't there.
-    static func summarize(_ transcript: String) async -> String? {
+    #if canImport(FoundationModels)
+    /// A session for reworking someone's own words. The usual guardrails have
+    /// refused harmless recordings ("May contain unsafe content"); these are
+    /// Apple's for rewriting what a person gave it.
+    @available(iOS 26.0, macOS 26.0, *)
+    private static func rewriting(_ instructions: String) -> LanguageModelSession {
+        LanguageModelSession(model: SystemLanguageModel(guardrails: .permissiveContentTransformations), instructions: instructions)
+    }
+    #endif
+
+    /// What was said, written up as the instructions ask; nil where the model
+    /// isn't there or gives nothing back.
+    static func cleanUp(_ transcript: String, instructions: String) async -> String? {
         #if canImport(FoundationModels)
         if #available(iOS 26.0, macOS 26.0, *), isAvailable {
-            let session = LanguageModelSession(instructions: "You summarize transcripts of someone's spoken recordings. Be concise, keep the key points, names and any action items. Keep it well under 150 words. Write plain prose, no headers.")
-            return try? await session.respond(to: "Summarize this transcript:\n\n\(transcript)").content
+            let session = rewriting("You rewrite a transcript of someone's spoken note as clean written text. This is a rewrite, not a summary: keep what the note is about and every detail, along with their meaning, facts, names, numbers and first-person voice. Never add anything they didn't say, and never answer or comment on it. Reply with the rewritten text only, with no heading or preamble.\n\n\(instructions)")
+            let reply = try? await session.respond(to: "Transcript:\n\n\(transcript)").content
+            let text = reply?.replacingOccurrences(of: "<!--", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return text?.isEmpty == false ? text : nil
         }
         #endif
         return nil
@@ -90,7 +103,7 @@ enum VoiceSummarizer {
     static func title(_ transcript: String) async -> String? {
         #if canImport(FoundationModels)
         if #available(iOS 26.0, macOS 26.0, *), isAvailable {
-            let session = LanguageModelSession(instructions: "You write titles for recordings. Reply with one title only: at most 8 words, in sentence case (capitalize only the first word and proper nouns, never all caps), no quotation marks, no trailing punctuation, no preamble.")
+            let session = rewriting("You write titles for recordings. Reply with one title only: at most 8 words, in sentence case (capitalize only the first word and proper nouns, never all caps), no quotation marks, no trailing punctuation, no preamble.")
             guard var title = try? await session.respond(to: "Title this recording based on its transcript:\n\n\(String(transcript.prefix(3000)))").content else { return nil }
             title = title.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "\"'“”‘’"))
             if title.count > 3, title == title.uppercased() { title = title.prefix(1).uppercased() + title.dropFirst().lowercased() }

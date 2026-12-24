@@ -55,6 +55,9 @@ struct VoiceRecordView: View {
                 .foregroundStyle(seen && recorder.elapsed >= VoiceNote.warnAt ? Color.red : text)
             Text(seen ? "\(VoiceNote.clock(left.rounded(.up))) left" : "Up to \(VoiceNote.clock(VoiceNote.longest))")
                 .font(.footnote).foregroundStyle(secondary)
+            if seen, !recorder.inputName.isEmpty {
+                Label(recorder.inputName, systemImage: "mic").font(.footnote).foregroundStyle(secondary).lineLimit(1)
+            }
             Capsule().fill(secondary.opacity(0.2)).frame(height: 5)
                 .overlay(alignment: .leading) {
                     GeometryReader { box in
@@ -162,7 +165,8 @@ struct VoiceRecordView: View {
 struct VoiceSettingsFields: View {
     @State private var key = VoiceSettings.apiKey
     @State private var folder = VoiceSettings.folder
-    @State private var minutes = VoiceSettings.summaryMinutes
+    @State private var instructions = VoiceSettings.cleanInstructions
+    @State private var keep = VoiceSettings.keepTranscript
     @State private var actions = VoiceSettings.actionItems
     @State private var publish = VoiceSettings.publishNow
     @State private var send = VoiceSettings.sendToTransistor
@@ -180,8 +184,17 @@ struct VoiceSettingsFields: View {
                     .onSubmit { VoiceSettings.folder = folder }
                     .onChange(of: folder) { _, new in VoiceSettings.folder = new }
             }
-            Stepper(minutes == 0 ? "Never summarize" : "Summarize over \(minutes) min", value: $minutes, in: 0...5)
-                .onChange(of: minutes) { _, new in VoiceSettings.summaryMinutes = new }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Clean-up instructions")
+                TextField("Clean-up instructions", text: $instructions, axis: .vertical)
+                    .labelsHidden().lineLimit(3...8).multilineTextAlignment(.leading)
+                    .onChange(of: instructions) { _, new in VoiceSettings.cleanInstructions = new }
+                if instructions != VoiceNote.standardInstructions {
+                    Button("Use the Standard Instructions") { instructions = VoiceNote.standardInstructions }
+                        .font(.footnote)
+                }
+            }
+            Toggle("Keep the transcript too", isOn: $keep).onChange(of: keep) { _, new in VoiceSettings.keepTranscript = new }
             Toggle("List action items as tasks", isOn: $actions).onChange(of: actions) { _, new in VoiceSettings.actionItems = new }
             Toggle("Send audio to Transistor", isOn: $send).onChange(of: send) { _, new in VoiceSettings.sendToTransistor = new }
             SecureField("Transistor API key", text: $key)
@@ -236,7 +249,7 @@ struct VoiceSettingsWindow: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 480, height: 520)
+        .frame(width: 480, height: 660)
     }
 }
 
@@ -276,8 +289,11 @@ final class VoiceDesk {
     static let shared = VoiceDesk()
     private(set) var flow: VoiceFlow?
     private var watching: [AnyCancellable] = []
+    private weak var store: NoteStore?
+    private var saved: String?     // the note the bar is showing as done
 
     func flow(_ store: NoteStore) -> VoiceFlow {
+        self.store = store
         if let flow { return flow }
         let made = VoiceFlow(store: store)
         flow = made
@@ -294,15 +310,34 @@ final class VoiceDesk {
 
     private func changed(_ stage: VoiceFlow.Stage, paused: Bool) {
         switch stage {
-        case .recording: QuickCapture.shared.showRecording(paused ? .paused : .recording)
-        case .done(_, let title, _):
+        case .recording:
+            saved = nil
+            QuickCapture.shared.showRecording(paused ? .paused : .recording)
+            if let flow, let look = QuickCapture.shared.look { RecordingBar.shared.show(flow, look: look) }
+        case .working: QuickCapture.shared.showRecording(.idle)
+        case .done(let path, _, _):
             QuickCapture.shared.showRecording(.idle)
-            QuickCapture.shared.say("Saved \u{201C}\(title)\u{201D}")
+            guard saved != path else { return }
+            saved = path
+            // The bar says it's saved, then leaves; longer if there's something to read.
+            let wait = flow?.lastNotice == nil ? 6.0 : 12.0
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+                if self?.saved == path { RecordingBar.shared.hide() }
+            }
         case .failed(let why):
             QuickCapture.shared.showRecording(.idle)
+            RecordingBar.shared.hide()
             QuickCapture.shared.say(why, error: true)
-        default: QuickCapture.shared.showRecording(.idle)
+        case .ready:
+            QuickCapture.shared.showRecording(.idle)
+            RecordingBar.shared.hide()
         }
+    }
+
+    func open(_ path: String) {
+        guard let id = store?.pages[path]?.noteID, let url = URL(string: "emerson://note/\(id)") else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        NSWorkspace.shared.open(url)
     }
 
     /// Starts a recording (from the shortcut or the menu), unless one is under way.

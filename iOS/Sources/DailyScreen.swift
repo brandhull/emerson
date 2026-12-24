@@ -16,7 +16,7 @@ struct DailyScreen: View {
                     ScreenTitle(title: "Daily", gear: true) { TodayMark(day: day) }
                     DayHeading(day: day)
                     DaySection(day: day, focus: true, heading: false)
-                    // Wide, what is overdue, coming up and recent sits under the day.
+                    // Wide, what is overdue and coming up sits under the day.
                     DailySide(day: day, showsMonth: false).padding(.top, 28)
                 }
                 Rectangle().fill(look.palette.divider.opacity(0.5)).frame(width: 0.5)
@@ -91,7 +91,7 @@ struct DayHeading: View {
     }
 }
 
-/// Under the day (or beside it): the month, overdue and coming-up tasks, recent notes, the Inbox.
+/// Under the day (or beside it): the month, overdue and coming-up tasks, the Inbox.
 struct DailySide: View {
     @EnvironmentObject var store: NoteStore
     @EnvironmentObject var look: Look
@@ -106,9 +106,6 @@ struct DailySide: View {
         let late = day == today ? [] : store.dueTasks.filter { $0.due < today }.sorted { $0.due < $1.due }
         let soon = store.dueTasks.filter { $0.due > today && $0.due <= Day.adding(7, to: today) && $0.due != day }
             .sorted { ($0.due, $0.path, $0.index) < ($1.due, $1.path, $1.index) }
-        let recent = store.pages.values
-            .filter { $0.parent == nil && store.dailyDay(of: $0.path) == nil && !store.isTemplate($0.path) && !$0.unreadable }
-            .sorted { $0.modified > $1.modified }.prefix(6)
         let inbox = store.pages.values.filter { $0.path.hasPrefix(store.root + "/Inbox/") && $0.parent == nil }.count
         VStack(alignment: .leading, spacing: 0) {
             if showsMonth { CalendarStrip(monthOnly: true) }
@@ -119,10 +116,6 @@ struct DailySide: View {
             if !soon.isEmpty {
                 GroupLabel(words: "Coming Up")
                 ForEach(soon.prefix(8)) { TaskRow(path: $0.path, index: $0.index, text: $0.text, due: $0.due) }
-            }
-            if !recent.isEmpty {
-                GroupLabel(words: "Recent Notes")
-                ForEach(Array(recent), id: \.path) { NoteRow(page: $0) }
             }
             if inbox > 0 {
                 QuietButton(title: inbox == 1 ? "1 note in Inbox to file" : "\(inbox) notes in Inbox to file", symbol: "tray") {
