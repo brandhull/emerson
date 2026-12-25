@@ -35,7 +35,7 @@ struct VoiceRecordView: View {
             case .ready: ready
             case .recording: recording
             case .working(let step): working(step)
-            case .done(let path, let title, let sent): done(path, title, sent)
+            case .done(let path, let title): done(path, title)
             case .failed(let why): failed(why)
             }
         }
@@ -72,7 +72,9 @@ struct VoiceRecordView: View {
     private var ready: some View {
         VStack(spacing: 16) {
             big("Record", "mic.fill") { flow.start() }
-            destination
+#if !PUBLIC
+            TransistorDestination(flow: flow, text: text, secondary: secondary)
+#endif
             Text("Saved as a note in \(VoiceSettings.folder).").font(.footnote).foregroundStyle(secondary)
         }
     }
@@ -96,11 +98,13 @@ struct VoiceRecordView: View {
         .padding(.vertical, 8)
     }
 
-    private func done(_ path: String, _ title: String, _ sent: Bool) -> some View {
+    private func done(_ path: String, _ title: String) -> some View {
         VStack(spacing: 14) {
             Image(systemName: "checkmark.circle.fill").font(.system(size: 34)).foregroundStyle(accent)
             Text("Saved “\(title)”").font(.headline).foregroundStyle(text).multilineTextAlignment(.center)
-            if sent { Text("Audio uploaded to Transistor.").font(.footnote).foregroundStyle(secondary) }
+#if !PUBLIC
+            if flow.uploaded { Text("Audio uploaded to Transistor.").font(.footnote).foregroundStyle(secondary) }
+#endif
             if let note = flow.lastNotice { Text(note).font(.footnote).foregroundStyle(secondary).multilineTextAlignment(.center) }
             big("Open Note", "doc.text") { open(path) }
             pill("Record Another", "mic") { flow.reset() }
@@ -113,27 +117,6 @@ struct VoiceRecordView: View {
             Text(why).font(.callout).foregroundStyle(.red).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             big("Try Again", "arrow.clockwise") { flow.reset() }
             Button("Close") { close() }.buttonStyle(.plain).foregroundStyle(secondary)
-        }
-    }
-
-    /// Whether the audio goes to Transistor, and which show.
-    @ViewBuilder private var destination: some View {
-        if flow.canSend {
-            VStack(spacing: 8) {
-                Toggle("Transistor", isOn: $flow.sendToTransistor).toggleStyle(.switch).foregroundStyle(text)
-                if flow.sendToTransistor {
-                    Picker("Show", selection: $flow.showID) {
-                        ForEach(VoiceSettings.shows) { Text($0.title).tag($0.id) }
-                    }
-                    .foregroundStyle(text)
-                    Text(VoiceSettings.publishNow ? "Published right away." : "Kept as a draft in Transistor.")
-                        .font(.footnote).foregroundStyle(secondary)
-                }
-            }
-            .frame(maxWidth: 320)
-        } else {
-            Text("To send audio to Transistor, add your key and choose a show in Settings.")
-                .font(.footnote).foregroundStyle(secondary).multilineTextAlignment(.center)
         }
     }
 
@@ -163,24 +146,16 @@ struct VoiceRecordView: View {
 /// The Voice choices, as plain form rows: the Mac's Settings and the iPhone's
 /// Settings screen each put them in a section of their own.
 struct VoiceSettingsFields: View {
-    @State private var key = VoiceSettings.apiKey
+    let store: NoteStore
     @State private var folder = VoiceSettings.folder
     @State private var instructions = VoiceSettings.cleanInstructions
     @State private var keep = VoiceSettings.keepTranscript
     @State private var actions = VoiceSettings.actionItems
-    @State private var publish = VoiceSettings.publishNow
-    @State private var send = VoiceSettings.sendToTransistor
-    @State private var shows = VoiceSettings.shows
-    @State private var show = VoiceSettings.showID
-    @State private var loading = false
-    @State private var problem: String?
-    @State private var waiting = VoiceQueue.standard.load().count
-    var retry: () async -> Int = { 0 }
-
     var body: some View {
         Group {
             LabeledContent("Notes folder") {
-                TextField("Voicenotes", text: $folder).multilineTextAlignment(.trailing)
+                TextField("Notes folder", text: $folder, prompt: Text("Audio Notes")).labelsHidden()
+                    .multilineTextAlignment(.trailing)
                     .onSubmit { VoiceSettings.folder = folder }
                     .onChange(of: folder) { _, new in VoiceSettings.folder = new }
             }
@@ -196,60 +171,37 @@ struct VoiceSettingsFields: View {
             }
             Toggle("Keep the transcript too", isOn: $keep).onChange(of: keep) { _, new in VoiceSettings.keepTranscript = new }
             Toggle("List action items as tasks", isOn: $actions).onChange(of: actions) { _, new in VoiceSettings.actionItems = new }
-            Toggle("Send audio to Transistor", isOn: $send).onChange(of: send) { _, new in VoiceSettings.sendToTransistor = new }
-            SecureField("Transistor API key", text: $key)
-                .onChange(of: key) { _, new in VoiceSettings.apiKey = new }
-            Button {
-                Task { await loadShows() }
-            } label: {
-                HStack { Text("Load Shows"); if loading { ProgressView().controlSize(.small) } }
-            }
-            .disabled(key.trimmingCharacters(in: .whitespaces).isEmpty || loading)
-            if !shows.isEmpty {
-                Picker("Show", selection: $show) {
-                    if !shows.contains(where: { $0.id == show }) { Text("Choose a show").tag("") }
-                    ForEach(shows) { Text($0.title).tag($0.id) }
-                }
-                .onChange(of: show) { _, new in VoiceSettings.showID = new }
-            }
-            Toggle("Publish right away (otherwise a draft)", isOn: $publish).onChange(of: publish) { _, new in VoiceSettings.publishNow = new }
-            if let problem { Text(problem).font(.footnote).foregroundStyle(.red) }
-            if waiting > 0 {
-                Button("Retry \(waiting) waiting upload\(waiting == 1 ? "" : "s")") { Task { waiting = await retry() } }
-            }
-        }
-    }
-
-    private func loadShows() async {
-        loading = true
-        defer { loading = false }
-        do {
-            let found = try await TransistorAPI(apiKey: VoiceSettings.apiKey).listShows()
-            VoiceSettings.shows = found
-            shows = found
-            if !found.contains(where: { $0.id == show }) { show = found.first?.id ?? ""; VoiceSettings.showID = show }
-            problem = nil
-        } catch {
-            problem = error.localizedDescription
+#if !PUBLIC
+            TransistorSettingsFields(store: store)
+#endif
         }
     }
 }
 
-/// The Mac's Voicenotes settings window.
+/// The Mac's Audio Notes settings window.
 struct VoiceSettingsWindow: View {
-    var retry: () async -> Int
+    let store: NoteStore
+#if !PUBLIC
+    static let height: CGFloat = 660
+#else
+    static let height: CGFloat = 440
+#endif
     var body: some View {
         Form {
             Section {
-                VoiceSettingsFields(retry: retry)
+                VoiceSettingsFields(store: store)
             } header: {
-                Text("Voicenotes")
+                Text("Audio Notes")
             } footer: {
+#if !PUBLIC
                 Text("Find your API key at dashboard.transistor.fm under Account > API. Recordings are up to 5 minutes. They are turned into text on this device, and the audio is deleted once Transistor has it.")
+#else
+                Text("Recordings are up to 5 minutes. They are turned into text on this device, and the audio is deleted once the note is written.")
+#endif
             }
         }
         .formStyle(.grouped)
-        .frame(width: 480, height: 660)
+        .frame(width: 480, height: Self.height)
     }
 }
 
@@ -274,7 +226,7 @@ struct VoicePanel: View {
                             close: { window.panel = nil })
             HStack {
                 Spacer()
-                Button("Voicenote Settings…") { QuickCapture.shared.showVoiceSettings() }.buttonStyle(.link)
+                Button("Audio Note Settings…") { QuickCapture.shared.showVoiceSettings() }.buttonStyle(.link)
             }
             .padding(.horizontal, 20).padding(.bottom, 14)
         }
@@ -315,7 +267,7 @@ final class VoiceDesk {
             QuickCapture.shared.showRecording(paused ? .paused : .recording)
             if let flow, let look = QuickCapture.shared.look { RecordingBar.shared.show(flow, look: look) }
         case .working: QuickCapture.shared.showRecording(.idle)
-        case .done(let path, _, _):
+        case .done(let path, _):
             QuickCapture.shared.showRecording(.idle)
             guard saved != path else { return }
             saved = path

@@ -284,6 +284,9 @@ struct SettingsView: View {
                                   : "Use File > This Week from Template (⇧⌘N).")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                Section("Notifications") {
+                    DueSummarySettings()
+                }
                 SafekeepingSettings()
                 Section {
                     LabeledContent("Version", value: AppVersion.text)
@@ -292,7 +295,8 @@ struct SettingsView: View {
             .formStyle(.grouped)
             .frame(width: 450)
         }
-        .frame(width: 901, height: 830)
+        // Tall enough to show it all, on a screen with the room; otherwise each column scrolls.
+        .frame(width: 901, height: min(1000, (NSScreen.main?.visibleFrame.height ?? 1000) - 40))
     }
 }
 

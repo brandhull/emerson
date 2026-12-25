@@ -81,6 +81,8 @@ final class NoteStore: ObservableObject {
     private var reads: [String: Read] = [:]
     private var dates: [String: String] = [:]
     private(set) var dueTasks: [DueTask] = []       // open ones, outside templates
+    /// Told the due tasks each time the notes are read.
+    var dueWatch: (([DueTask]) -> Void)?
     private(set) var dailyDays: Set<String> = []    // days that have a note
     var dailyFolder: String { root + "/Daily" }
     var templatesFolder: String { root + "/Templates" }
@@ -112,6 +114,15 @@ final class NoteStore: ObservableObject {
     @Published private(set) var folderCounts: [String: Int] = [:]
     @Published private(set) var pages: [String: Page] = [:]
     @Published private(set) var recents: [String] = UserDefaults.standard.stringArray(forKey: "recents") ?? []
+
+    /// The path, as `pages` is keyed, of the note a link leads to. Following a
+    /// link drops the "/private" an iPhone or iPad puts ahead of the notes
+    /// folder, so it is put back as `root` has it.
+    nonisolated static func path(followed url: URL, in root: String) -> String {
+        let path = url.standardizedFileURL.path
+        let plain = URL(fileURLWithPath: root).standardizedFileURL.path
+        return path.hasPrefix(plain + "/") ? root + path.dropFirst(plain.count) : path
+    }
 
     init(root: String) {
         self.root = root
@@ -202,6 +213,7 @@ final class NoteStore: ObservableObject {
         dueTasks = found.values.filter { $0.folders.first != "Templates" && !$0.locked }.flatMap { page in
             reads[page.path]?.due ?? Self.due(page)
         }
+        dueWatch?(dueTasks)
         dailyDays = Set(found.keys.compactMap { dailyDay(of: $0) })
         children = Self.childLists(found)
         sortListings(found)

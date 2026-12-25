@@ -23,6 +23,8 @@ targets:
         includes:
           - Tasks.swift
           - Days.swift
+          - DueSummary.swift
+          - DueNotifier.swift
           - Sorting.swift
           - Moving.swift
           - Library.swift
@@ -51,6 +53,8 @@ targets:
           - VoiceTranscribe.swift
           - VoiceFlow.swift
           - VoiceViews.swift
+          - Transistor.swift
+          - TransistorViews.swift
           - Locked.swift
           - Store.swift
           - NoteFile.swift

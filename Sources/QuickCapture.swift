@@ -305,13 +305,13 @@ final class QuickCapture: NSObject, NSMenuDelegate {
         settingsWindow?.makeKeyAndOrderFront(nil)
     }
     private var voiceWindow: NSWindow?
-    /// Voicenotes: folder, summary length and the Transistor key and show.
+    /// Audio Notes settings.
     func showVoiceSettings() {
         guard let store, let look else { return }
         if voiceWindow == nil {
-            let view = VoiceSettingsWindow(retry: { await VoiceUploads.run(store: store) }).environmentObject(look)
+            let view = VoiceSettingsWindow(store: store).environmentObject(look)
             let window = NSWindow(contentViewController: NSHostingController(rootView: view))
-            window.title = "Voicenotes"
+            window.title = "Audio Notes"
             window.styleMask = [.titled, .closable]
             window.isReleasedWhenClosed = false
             window.center()

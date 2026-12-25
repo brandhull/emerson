@@ -122,7 +122,7 @@ private struct RecordingBarView: View {
                 ProgressView().controlSize(.small)
                 Text(step).font(.system(size: 13)).foregroundStyle(palette.text)
                 Spacer(minLength: 0)
-            case .done(let path, let title, _):
+            case .done(let path, let title):
                 done(path, title, palette)
             default:
                 recording(palette)
@@ -154,6 +154,7 @@ private struct RecordingBarView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .help("Microphone: \(recorder.inputName)")
         level(palette)
+#if !PUBLIC
         if flow.canSend {
             button("transistor", flow.sendToTransistor ? "Audio goes to Transistor; click to keep it off" : "Not sending to Transistor; click to send") {
                 flow.sendToTransistor.toggle()
@@ -167,6 +168,7 @@ private struct RecordingBarView: View {
                 .fixedSize()
             }
         }
+#endif
         button("pause", recorder.isPaused ? "Resume" : "Pause") {
             if recorder.isPaused { recorder.resume() } else { recorder.pause() }
         } label: { Image(systemName: recorder.isPaused ? "play.fill" : "pause.fill") }

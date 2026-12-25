@@ -227,7 +227,7 @@ enum Inline {
     /// Where a link goes, in words.
     @MainActor static func destination(_ link: URL, _ store: NoteStore) -> String {
         guard isNote(link) else { return link.absoluteString }
-        guard let page = store.pages[link.standardizedFileURL.path] else { return "This note is missing" }
+        guard let page = store.pages[NoteStore.path(followed: link, in: store.root)] else { return "This note is missing" }
         return "\(store.context(of: page)) › \(page.title)"
     }
 }

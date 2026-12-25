@@ -32,9 +32,9 @@ private struct VoiceSheetBody: View {
             }
             .listRowBackground(Color.clear)
             Section {
-                NavigationLink("Voicenote Settings") {
-                    Form { VoiceSettingsFields(retry: { await VoiceUploads.run(store: store) }) }
-                        .navigationTitle("Voicenotes")
+                NavigationLink("Audio Note Settings") {
+                    Form { VoiceSettingsFields(store: store) }
+                        .navigationTitle("Audio Notes")
                 }
             }
         }

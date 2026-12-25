@@ -233,6 +233,7 @@ final class Session: ObservableObject {
         keepFetching(URL(fileURLWithPath: path))
         let store = NoteStore(root: path)
         self.store = store
+        DueNotifier.shared.watch(store)
         nav = Nav(store: store)
         folderName = name
         stage = .ready

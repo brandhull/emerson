@@ -9,6 +9,7 @@ struct EmersonApp: App {
         // The Mac makes the weekly note by itself. Two devices doing it would
         // make two of the same note, so this one only does it by hand.
         UserDefaults.standard.register(defaults: [Weekly.autoKey: false])
+        DueNotifier.shared.listen()
         _session = StateObject(wrappedValue: Session.shared)
     }
 
@@ -74,6 +75,7 @@ struct Root: View {
         .id(defaultFont)
         .onOpenURL { EmersonLink.open($0, store: store, nav: nav) }
         .onReceive(NotificationCenter.default.publisher(for: .emersonRecord)) { _ in startRecordingIfAsked() }
+        .onReceive(NotificationCenter.default.publisher(for: .emersonTasks)) { _ in showTasksIfAsked() }
         .overlay(alignment: .bottom) { ToastView() }
         .overlay(alignment: .top) { SyncBanner() }
         .tint(look.palette.accent)
@@ -86,13 +88,13 @@ struct Root: View {
         // Links to notes open here; other links go to whatever handles them.
         .environment(\.openURL, OpenURLAction { url in
             guard url.isFileURL, url.pathExtension.lowercased() == "md" else { return .systemAction }
-            let path = url.standardizedFileURL.path
+            let path = NoteStore.path(followed: url, in: store.root)
             if store.pages[path] != nil { nav.open(.note(path)) }
             else { nav.say("That note is missing.") }
             return .handled
         })
         .onChange(of: width, initial: true) { nav.adapt(wide: width == .regular) }
-        .onChange(of: phase) { if phase == .active { look.apply(); store.lookAgain(); fileCaptures(); startRecordingIfAsked() } }
+        .onChange(of: phase) { if phase == .active { look.apply(); store.lookAgain(); fileCaptures(); startRecordingIfAsked(); showTasksIfAsked() } }
         .onAppear {
             look.apply()
             guard !started else { return }
@@ -100,6 +102,7 @@ struct Root: View {
             nav.adapt(wide: width == .regular)
             fileCaptures()
             startRecordingIfAsked()
+            showTasksIfAsked()
         }
     }
 
@@ -109,6 +112,15 @@ struct Root: View {
         Quick.wantsRecording = false
         if case .recordNow = nav.sheet { return }
         nav.sheet = .recordNow
+    }
+
+
+    /// A tap on the morning summary.
+    private func showTasksIfAsked() {
+        guard Quick.wantsTasks else { return }
+        Quick.wantsTasks = false
+        nav.sheet = nil
+        nav.show(.tasks)
     }
 
     @MainActor private static var filing = false
@@ -123,7 +135,9 @@ struct Root: View {
             defer { Self.filing = false }
             guard let store = try? await Quick.store() else { return }
             Quick.publishDestinations(store)
+#if !PUBLIC
             Task { await VoiceUploads.run(store: store) }
+#endif
             var made = 0, failed = 0
             for (dir, item) in Captures.waiting() {
                 let pictures = item.pictures.compactMap { try? Data(contentsOf: dir.appendingPathComponent($0)) }

@@ -35,7 +35,7 @@ struct RouteScreen: View {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button("Capture", systemImage: "square.and.pencil") { nav.sheet = .capture }
                     Button("New Note", systemImage: "plus") { nav.sheet = .newNote(folder: nil, template: nil) }
-                    Button("Voicenote", systemImage: "water.waves") { nav.sheet = .voice }
+                    Button("Audio Note", systemImage: "water.waves") { nav.sheet = .voice }
                     NewFolderButton()
                 }
             }

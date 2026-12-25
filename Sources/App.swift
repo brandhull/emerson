@@ -1245,7 +1245,7 @@ struct RootView: View {
         .environment(\.openURL, OpenURLAction { url in
             // Notes open here; any other file opens in its own app.
             guard url.isFileURL else { return .systemAction }
-            let path = url.standardizedFileURL.path
+            let path = NoteStore.path(followed: url, in: store.root)
             if store.pages[path] != nil {
                 window.openFromClick(path)
             } else if Inline.isNote(url), path.hasPrefix(store.root + "/"), !FileManager.default.fileExists(atPath: path) {
@@ -1263,7 +1263,9 @@ struct RootView: View {
             look.apply()
             window.undoManager = undoManager
             window.start(store, page: initial)
+#if !PUBLIC
             Task { await VoiceUploads.run(store: store) }
+#endif
         }
         .onChange(of: undoManager) { _, new in window.undoManager = new }
     }
@@ -1295,8 +1297,8 @@ struct RootView: View {
             }
             Button { window.showNewNote() } label: { Label("New Note", systemImage: "plus") }
                 .help("New note (⌘N)")
-            Button { window.showVoice() } label: { Label("Voicenote", systemImage: "water.waves") }
-                .help("Record a voicenote (⌥⌘R)")
+            Button { window.showVoice() } label: { Label("Audio Note", systemImage: "water.waves") }
+                .help("Record an audio note (⌥⌘R)")
             Button { window.showSearch() } label: { Label("Search Notes", systemImage: "magnifyingglass") }
                 .help("Search notes (⌘F)")
             if let page {
@@ -1479,7 +1481,7 @@ struct EmersonCommands: Commands {
         }
         CommandGroup(after: .appSettings) {
             Button("Quick Capture Settings…") { QuickCapture.shared.showSettings() }
-            Button("Voicenote Settings…") { QuickCapture.shared.showVoiceSettings() }
+            Button("Audio Note Settings…") { QuickCapture.shared.showVoiceSettings() }
         }
         CommandGroup(after: .pasteboard) {
             Divider()
@@ -1522,6 +1524,8 @@ struct EmersonApp: App {
         let looks = Look()
         _look = StateObject(wrappedValue: looks)
         NSWindow.allowsAutomaticWindowTabbing = false
+        DueNotifier.shared.listen()
+        DispatchQueue.main.async { DueNotifier.shared.watch(notes) }
         // The menu bar item and the shortcuts that work from any app.
         DispatchQueue.main.async { QuickCapture.shared.start(store: notes, look: looks) }
     }

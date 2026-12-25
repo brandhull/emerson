@@ -1747,7 +1747,7 @@ do {
     expect(lines.first == "---" && lines.contains("First"), "the rest of the note is left alone")
 }
 
-// Voicenotes: the note's layout, the 5-minute limit, the upload queue and Transistor's form.
+// Audio Notes: the note's layout, the 5-minute limit, the upload queue and Transistor's form.
 do {
     let when = Date(timeIntervalSince1970: 1_800_000_000)
     let body = VoiceNote.body(recordedAt: when, duration: 125, writeUp: "A short summary.", transcript: "One. Two. Three. Four. Five. Six.", keepTranscript: true)
@@ -1796,11 +1796,11 @@ do {
 
     let suite = UserDefaults(suiteName: "voice-check-\(UUID().uuidString)")!
     VoiceSettings.defaults = suite
-    expect(VoiceSettings.folder == "Voicenotes" && !VoiceSettings.keepTranscript && VoiceSettings.cleanInstructions == VoiceNote.standardInstructions && !VoiceSettings.actionItems && !VoiceSettings.publishNow, "the usual voice settings")
+    expect(VoiceSettings.folder == "Audio Notes" && !VoiceSettings.keepTranscript && VoiceSettings.cleanInstructions == VoiceNote.standardInstructions && !VoiceSettings.actionItems && !VoiceSettings.publishNow, "the usual voice settings")
     VoiceSettings.folder = " /Calls/ "
     expect(VoiceSettings.folder == "Calls", "the folder name is trimmed")
     VoiceSettings.folder = "  "
-    expect(VoiceSettings.folder == "Voicenotes", "an empty folder name falls back")
+    expect(VoiceSettings.folder == "Audio Notes", "an empty folder name falls back")
     VoiceSettings.shows = [TransistorShow(id: "9", title: "Notes")]
     VoiceSettings.showID = "9"
     expect(VoiceSettings.shows.first?.title == "Notes", "shows are remembered")
@@ -1954,6 +1954,35 @@ do {
     let plain = WebPage.html(sub, includeSubNotes: false, picture: { _ in nil }, subPage: nil)
     expect(plain.contains("class=\"copy\""), "without sub-notes too")
     expect(!WebPage.html(top, includeSubNotes: false, picture: { _ in nil }, subPage: nil).contains("a.copy\")"), "no script without one")
+}
+
+do {
+    let cal = Calendar.current
+    func at(_ h: Int, _ m: Int) -> Date { cal.date(bySettingHour: h, minute: m, second: 0, of: Day.date("2026-12-24")!)! }
+    func task(_ text: String, _ due: String, _ i: Int) -> DueTask { DueTask(path: "/n/a.md", index: i, text: text, due: due) }
+    let tasks = [task("**Call** [Sam](https://example.com/x)", "2026-12-24", 0), task("Old one", "2026-12-20", 1),
+                 task("Later", "2026-12-28", 2)]
+    let early = DueSummary.mornings(tasks, now: at(7, 0), minutes: 480, calendar: cal)
+    expect(early.first?.day == "2026-12-24" && early.count == DueSummary.daysAhead, "a summary every morning while something is overdue")
+    expect(early.first?.title == "1 due today, 1 overdue", "today and overdue counted")
+    expect(early.first?.body == "• Call Sam\n• Old one", "marks and addresses left out, today first")
+    expect(early[1].title == "2 overdue tasks", "yesterday's task is overdue tomorrow")
+    expect(DueSummary.mornings(tasks, now: at(8, 0), minutes: 480, calendar: cal).first?.day == "2026-12-25", "not again once its time has passed")
+    let later = DueSummary.mornings([task("Later", "2026-12-28", 0)], now: at(7, 0), minutes: 480, calendar: cal)
+    expect(later.first?.day == "2026-12-28" && later.first?.title == "1 task due today", "nothing before anything is due")
+    expect(DueSummary.body(["a", "b", "c", "d", "e", "f"]) == "• a\n• b\n• c\n• d\nand 2 more", "long lists cut")
+    expect(DueSummary.mornings([], now: at(7, 0), minutes: 480, calendar: cal).isEmpty, "no tasks, no notification")
+}
+
+// A notes folder behind "/private", as on iPhone and iPad.
+do {
+    let fm = FileManager.default
+    let root = "/private/tmp/emerson-links-\(UUID().uuidString)"
+    try! fm.createDirectory(atPath: root + "/How To", withIntermediateDirectories: true)
+    try! "x".write(toFile: root + "/How To/Two Words.md", atomically: true, encoding: .utf8)
+    let link = URL(string: "Two%20Words.md", relativeTo: URL(fileURLWithPath: root + "/How To", isDirectory: true))!
+    expect(NoteStore.path(followed: link, in: root) == root + "/How To/Two Words.md", "a link finds its note under /private")
+    try! fm.removeItem(atPath: root)
 }
 
 print("\(checks) checks, \(failures) failures")

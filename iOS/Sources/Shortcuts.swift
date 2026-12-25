@@ -171,11 +171,11 @@ struct AddNoteIntent: AppIntent {
     }
 }
 
-/// Starts a voicenote. Shows up in Shortcuts and can be given to the Action Button
-/// (Settings > Action Button > Shortcut > Emerson > Record a Voicenote).
+/// Starts an audio note. Shows up in Shortcuts and can be given to the Action Button
+/// (Settings > Action Button > Shortcut > Emerson > Record an Audio Note).
 struct RecordVoicenoteIntent: AppIntent {
-    static let title: LocalizedStringResource = "Record a Voicenote"
-    static let description = IntentDescription("Opens Emerson and starts recording a voicenote of up to five minutes.")
+    static let title: LocalizedStringResource = "Record an Audio Note"
+    static let description = IntentDescription("Opens Emerson and starts recording an audio note of up to five minutes.")
     static let openAppWhenRun = true
 
     @MainActor
@@ -188,18 +188,20 @@ struct RecordVoicenoteIntent: AppIntent {
 
 extension Notification.Name {
     static let emersonRecord = Notification.Name("emerson.record")
+    static let emersonTasks = Notification.Name("emerson.tasks")
 }
 
 extension Quick {
     /// Set by the intent; Root opens the record sheet when it sees it (the app
     /// may still be starting, so the flag outlives the notification).
     @MainActor static var wantsRecording = false
+    @MainActor static var wantsTasks = false
 }
 
 struct EmersonShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
-        AppShortcut(intent: RecordVoicenoteIntent(), phrases: ["Record a voicenote in \(.applicationName)"],
-                    shortTitle: "Record Voicenote", systemImageName: "water.waves")
+        AppShortcut(intent: RecordVoicenoteIntent(), phrases: ["Record an audio note in \(.applicationName)"],
+                    shortTitle: "Record Audio Note", systemImageName: "water.waves")
         AppShortcut(intent: AddTaskIntent(), phrases: ["Add a task in \(.applicationName)"],
                     shortTitle: "Add Task", systemImageName: "checkmark.square")
         AppShortcut(intent: AddNoteIntent(), phrases: ["Add a note in \(.applicationName)"],
@@ -218,7 +220,7 @@ struct EmersonShortcuts: AppShortcutsProvider {
 ///     emerson://tasks   emerson://notes   those tabs
 ///     emerson://search?q=words            search for words
 ///     emerson://task?text=Buy milk&due=2026-12-03     add a task (due optional)
-///     emerson://record                    start recording a voicenote
+///     emerson://record                    start recording an audio note
 ///     emerson://new?title=T&text=words&url=https://…&folder=Name   make a note
 enum EmersonLink {
     @MainActor

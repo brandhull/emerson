@@ -46,6 +46,9 @@ struct SettingsSheet: View {
                     ForEach(Theme.all) { Text($0.name).tag($0.name) }
                 }
             }
+            Section("Notifications") {
+                DueSummarySettings()
+            }
             Section("Writing") {
                 Toggle("Smart quotes", isOn: $smartQuotes)
                 Toggle("Check spelling while typing", isOn: $spelling)
@@ -58,11 +61,15 @@ struct SettingsSheet: View {
                 }
             }
             Section {
-                VoiceSettingsFields(retry: { await VoiceUploads.run(store: store) })
+                VoiceSettingsFields(store: store)
             } header: {
-                Text("Voicenotes")
+                Text("Audio Notes")
             } footer: {
+#if !PUBLIC
                 Text("Recordings are up to 5 minutes, turned into text on this device. The audio is deleted once Transistor has it.")
+#else
+                Text("Recordings are up to 5 minutes, turned into text on this device. The audio is deleted once the note is written.")
+#endif
             }
             Section {
                 LabeledContent("Version", value: AppVersion.text)
